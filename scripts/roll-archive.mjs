@@ -5,7 +5,7 @@ import { rollInto } from '../src/shared/archive';
 import { ilParts } from '../src/shared/time';
 
 const API = process.env.KH_API ?? 'https://kelef-ham.israelb014.workers.dev';
-const DIR = 'web/public/archive';
+const DIR = 'archive';
 const i = process.argv.indexOf('--until');
 const until = i > 0 ? process.argv[i + 1] : `${ilParts().month}-01`; // exclusive
 const manifest = JSON.parse(readFileSync(`${DIR}/manifest.json`, 'utf8'));

@@ -1,0 +1,53 @@
+name: Archive → GitHub Pages
+
+# Publishes the static draw archive (archive/<year>.json + manifest.json) to
+# https://israelb014.github.io/kelef-ham/archive/ with the built-in GITHUB_TOKEN – no external token.
+# Runs on every push that changes the archive, by hand, and from the monthly roll (workflow_call).
+on:
+  push:
+    branches: [main]
+    paths: ['archive/**', '.github/workflows/pages.yml']
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main   # the monthly roll calls this right after pushing its commit
+      - name: Site = archive only
+        run: |
+          mkdir -p _site
+          cp -r archive _site/archive
+          printf '<!doctype html><meta charset="utf-8"><title>קלף חם – ארכיון</title><p>ארכיון הגרלות הצ׳אנס של <a href="https://kelef-ham.pages.dev">קלף חם</a>: <a href="archive/manifest.json">archive/manifest.json</a></p>\n' > _site/index.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+          retention-days: 1
+      - id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Check the live manifest
+        run: |
+          for i in 1 2 3 4 5 6; do
+            if curl -sf "https://israelb014.github.io/kelef-ham/archive/manifest.json?t=$(date +%s)" -o live.json && cmp -s live.json archive/manifest.json; then
+              node -e "const m=require('./live.json');console.log('live archive:',m.total,'draws, last',m.lastDate,m.lastNo)"; exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::the live manifest does not match the commit"; exit 1

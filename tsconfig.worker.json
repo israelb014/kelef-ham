@@ -19,6 +19,7 @@
   },
   "include": [
     "src",
-    "tests/archive.test.ts"
+    "tests/archive.test.ts",
+    "tests/schema.test.ts"
   ]
 }

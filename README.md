@@ -43,19 +43,26 @@
 ```
 pais.co.il ──► Worker (Cron) ──► D1 (הגרלות אחרונות, טפסים, כסף) ──► API ──┐
                   │                                                         ▼
-                  └──► ntfy.sh ──► התראות לטלפון        ווב (Pages) + /archive/*.json ◄── Android / Windows / Linux
+                  └──► ntfy.sh ──► התראות לטלפון      ווב (Cloudflare Pages) ◄── Android / Windows / Linux
+                                                                            ▲
+                          archive/*.json (GitHub Pages) ───────────────────┘
 ```
 
 ### ארכיון סטטי ומכסת D1
 
 התוכנית החינמית של D1 מאפשרת 100,000 שורות כתובות ביום. לכן הארכיון ההיסטורי לא נמצא ב-D1:
 
-- `web/public/archive/<שנה>.json` – קובץ אחד לכל שנה (4 תווים לכל הגרלה), ו-`manifest.json` עם הסיכום ו-12 ההגרלות האחרונות. Pages מגיש אותם דחוסים (brotli). סטטיסטיקה, בדיקת הוגנות וסימולטור קוראים מהם, ומוסיפים את ההגרלות שב-D1.
+- `archive/<שנה>.json` בריפו – קובץ אחד לכל שנה (4 תווים לכל הגרלה), ו-`manifest.json` עם הסיכום ו-12 ההגרלות האחרונות. הם מתפרסמים ב-GitHub Pages:
+  https://israelb014.github.io/kelef-ham/archive/manifest.json
+  סטטיסטיקה, בדיקת הוגנות וסימולטור קוראים משם, ומוסיפים את ההגרלות שב-D1.
+- הפרסום: `.github/workflows/pages.yml`, עם `actions/deploy-pages` וה-`GITHUB_TOKEN` המובנה בלבד. רץ בכל push שמשנה את `archive/`.
 - D1 שומר רק הגרלות שאחרי הארכיון הסטטי (שורה אחת להגרלה, 4 הקלפים כעמודות), טפסים, כסף, הגדרות ו-tokens.
-- בונים מחדש מקובץ ה-CSV הרשמי: `npm run archive:build` ואז `npm run deploy:web`.
-- פעם בחודש (1 בחודש, 03:23) `roll-archive.yml` מגלגל את הגרלות החודש שעבר לקבצים הסטטיים, עושה commit עם `[skip ci]` ופורס ל-Pages. ה-Worker מוחק מ-D1 רק הגרלות שכבר מופיעות ב-manifest החי, כך ששום הגרלה לא הולכת לאיבוד.
-- הפריסה מתוך Actions צריכה secret בשם `CLOUDFLARE_API_TOKEN` (הרשאת Pages Edit). בלעדיו ה-workflow רק עושה commit, וההגרלות נשארות ב-D1 עד הפריסה הבאה (`npm run deploy:web` מקומי).
+- פעם בחודש (1 בחודש, 03:23) `roll-archive.yml` מגלגל את הגרלות החודש שעבר לקבצים, עושה commit עם `[skip ci]` ומפרסם ל-GitHub Pages. ה-Worker מוחק מ-D1 רק הגרלות שה-manifest החי כבר מכיל, כך ששום הגרלה לא הולכת לאיבוד.
+- בנייה מחדש מקובץ ה-CSV הרשמי: `npm run archive:build`, ואז commit ו-push. `npm run deploy:web` נדרש רק לשינויי קוד בממשק.
+- מבנה הטבלאות (`src/worker/schema.ts`) נוצר על ידי ה-Worker עצמו, בריצת ה-cron הראשונה שמצליחה לכתוב. אין שלב migration ידני. אם הכתיבה נכשלת (למשל המכסה נגמרה) הוא מנסה שוב בריצה הבאה. אחרי יצירת המבנה הוא משלים את ההגרלות החסרות ושולח התראה אחת "המעבר הושלם".
 - מונה כתיבות יומי ב-Worker (`/api/usage`). מעל 50,000 כתיבות ביום נעצרות כתיבות לא חיוניות (יומן התראות, מבצעים, ניקוי) ונשלחת התראה אחת "קלף חם – מתקרבים למכסת D1". בשגרה: כ-70 כתיבות ביום.
+- מסד הנתונים הישן `kelef-ham` (לפני המעבר) נשאר כי יש בו 3 טפסי בדיקה שלא עברו. מחיקה:
+  `npx wrangler d1 delete kelef-ham`
 
 | מתי (שעון ישראל) | מה |
 |---|---|
@@ -106,7 +113,7 @@ pais.co.il ──► Worker (Cron) ──► D1 (הגרלות אחרונות, ט
 ```bash
 export PATH="$HOME/work/_tools/node24/bin:$PATH"
 npm install
-npm test                 # 49 בדיקות: EV, זכייה, parsers מול fixtures אמיתיים, הוגנות על נתונים מלאכותיים, תקציב, זמנים
+npm test                 # 51 בדיקות: EV, זכייה, parsers מול fixtures אמיתיים, הוגנות על נתונים מלאכותיים, תקציב, זמנים
 npm run typecheck
 npm run dev              # ממשק מקומי מול השרת החי
 ```
@@ -114,9 +121,9 @@ npm run dev              # ממשק מקומי מול השרת החי
 ### פריסה (מקומית, wrangler מחובר)
 
 ```bash
-npm run deploy:worker    # migrations + Worker + Cron
-npm run deploy:web       # build + Cloudflare Pages
-npm run archive:build    # בונה מחדש את הארכיון הסטטי מקובץ ה-CSV הרשמי
+npm run deploy:worker    # Worker + Cron (הטבלאות נוצרות לבד)
+npm run deploy:web       # build + Cloudflare Pages (קוד בלבד; הארכיון ב-GitHub Pages)
+npm run archive:build    # בונה מחדש את archive/ מקובץ ה-CSV הרשמי (commit + push מפרסם)
 ```
 
 הפעלה ידנית של משימה (עם הקוד האישי):

@@ -7,6 +7,7 @@ import type { GameId } from '../../src/shared/rules';
 import type { TestResult } from '../../src/shared/stats';
 
 export const API = (import.meta.env.VITE_API as string | undefined) ?? 'https://kelef-ham.israelb014.workers.dev';
+export const ARCHIVE = 'https://israelb014.github.io/kelef-ham/archive/';
 const CODE_KEY = 'kh-code';
 export const getCode = () => localStorage.getItem(CODE_KEY) ?? '';
 export const setCode = (c: string) => (c ? localStorage.setItem(CODE_KEY, c) : localStorage.removeItem(CODE_KEY));
@@ -43,9 +44,9 @@ async function call<T>(path: string, init: RequestInit = {}, auth = false): Prom
 
 export const api = {
   public: () => call<PublicData>('/api/public'),
-  /** Static archive from Pages (same site) + newer draws from D1. */
+  /** Static archive from GitHub Pages + newer draws from D1. */
   archive: async () => {
-    const base = (import.meta.env.VITE_ARCHIVE as string | undefined) ?? '/archive/';
+    const base = (import.meta.env.VITE_ARCHIVE as string | undefined) ?? ARCHIVE;
     const m = (await (await fetch(`${base}manifest.json`, { cache: 'no-cache' })).json()) as Manifest;
     const [files, recent] = await Promise.all([
       Promise.all(m.years.map(async (y) => (await (await fetch(`${base}${y.file}?n=${y.n}`)).json()) as YearFile)),

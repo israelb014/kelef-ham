@@ -4,6 +4,7 @@ import { evForTicket, evTable, ticketCost, ticketPrize, validateTicket, bestForP
 import { parseCsv, parsePaisPage, parsePaisResults, rulesFingerprint, pagePrizeTable, findPromos, type ParsedDraw } from '../shared/parse';
 import { decodeArchive, type Manifest, type YearFile } from '../shared/archive';
 import { Db } from './db';
+import { ensureSchema, QUIET_UNTIL } from './bootstrap';
 import { aggregate, decideBias, splitForBias, runTests, type BiasDecision } from '../shared/stats';
 import { budgetState, type MonthMoney } from '../shared/money';
 import { recommend, type Recommendation } from '../shared/strategy';
@@ -15,7 +16,7 @@ export interface Env {
   NTFY_TOPIC: string;
   PUBLIC_URL: string; // this Worker
   WEB_URL: string;    // Pages site
-  ARCHIVE_URL: string; // static archive on Pages (…/archive/)
+  ARCHIVE_URL: string; // static archive on GitHub Pages (…/archive/)
 }
 /** Env as the code sees it: DB is the counting wrapper. */
 export type AppEnv = Omit<Env, 'DB'> & { DB: Db };
@@ -86,7 +87,9 @@ async function push(env: AppEnv, kind: string, o: PushOpts): Promise<boolean> {
     });
     ok = r.ok;
   } catch { ok = false; }
-  if (env.DB.nonEssentialAllowed) await env.DB.prepare('INSERT INTO push_log (kind, title, ok) VALUES (?, ?, ?)').bind(kind, o.title, ok ? 1 : 0).run();
+  try {
+    if (env.DB.nonEssentialAllowed) await env.DB.prepare('INSERT INTO push_log (kind, title, ok) VALUES (?, ?, ?)').bind(kind, o.title, ok ? 1 : 0).run();
+  } catch { /* the log is optional (e.g. no schema yet) */ }
   return ok;
 }
 
@@ -95,7 +98,7 @@ interface DrawRow { no: number; date: string; time: string | null; s: number; h:
 const rowCards = (r: DrawRow) => [r.s, r.h, r.d, r.c];
 const rowDraw = (r: DrawRow): ParsedDraw => ({ no: r.no, date: r.date, time: r.time, cards: rowCards(r) });
 
-/** The static archive's manifest (Pages). Cached at the edge for 10 minutes. */
+/** The static archive's manifest (GitHub Pages). Cached at the edge for 10 minutes. */
 async function getManifest(env: AppEnv): Promise<Manifest> {
   const r = await fetch(`${env.ARCHIVE_URL}manifest.json`, { cf: { cacheTtl: 600, cacheEverything: true } } as RequestInit);
   if (!r.ok) throw new Error(`manifest → HTTP ${r.status}`);
@@ -121,7 +124,8 @@ async function insertDraw(env: AppEnv, d: ParsedDraw, source: string) {
   await env.DB.prepare('INSERT OR IGNORE INTO draws (no, date, time, s, h, d, c, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(d.no, d.date, d.time, ...d.cards, source).run();
 }
 
-async function jobDraws(env: AppEnv): Promise<{ added: number[]; source: string }> {
+/** quiet: no per-draw pushes. strict: a gap that can't be filled from the CSV is an error (nothing is stored). */
+async function jobDraws(env: AppEnv, opts: { quiet?: boolean; strict?: boolean } = {}): Promise<{ added: number[]; source: string }> {
   let parsed: ParsedDraw[] = [];
   let source = 'pais';
   const errors: string[] = [];
@@ -142,7 +146,10 @@ async function jobDraws(env: AppEnv): Promise<{ added: number[]; source: string 
       for (const d of fresh) byNo.set(d.no, d); // page data has the time
       fresh = [...byNo.values()].sort((a, b) => a.no - b.no);
       source += '+csv';
-    } catch (e) { errors.push(`gap fill: ${e}`); }
+    } catch (e) {
+      if (opts.strict) throw new Error(`gap fill: ${e}`);
+      errors.push(`gap fill: ${e}`);
+    }
   }
   const added: number[] = [];
   for (const d of fresh) {
@@ -151,7 +158,7 @@ async function jobDraws(env: AppEnv): Promise<{ added: number[]; source: string 
   }
   for (const [i, d] of fresh.entries()) {
     const results = await checkTickets(env, d);
-    if (i >= fresh.length - 3) await pushDraw(env, d, results);
+    if (!opts.quiet && i >= fresh.length - 3) await pushDraw(env, d, results);
   }
   return { added, source };
 }
@@ -387,8 +394,29 @@ async function tracked(env: AppEnv, name: string, fn: () => Promise<unknown>) {
   }
 }
 
+/** First run after the schema exists: fill every draw since the static archive ends, then one push. */
+async function finishMigration(env: AppEnv) {
+  const m = await getMeta<{ state: string } | null>(env, 'migration', null);
+  if (!m || m.state !== 'pending') return;
+  const r = (await tracked(env, 'draws', () => jobDraws(env, { quiet: true, strict: true }))) as { added?: number[]; error?: string };
+  if (!r || r.error || !r.added) return; // retried on the next run
+  const n = r.added.length;
+  await push(env, 'migration', { title: 'קלף חם', message: `קלף חם – המעבר הושלם, ${n} הגרלות הושלמו`, priority: 3, tags: ['white_check_mark'] });
+  await setMeta(env, 'migration', { state: 'done', at: new Date().toISOString(), added: n, last: r.added.at(-1) ?? null });
+}
+
 async function scheduled(cron: string, env: AppEnv) {
   const now = ilParts();
+  const schema = await ensureSchema(env.DB, true);
+  if (schema.state === 'failed' || schema.state === 'missing') {
+    // most likely the daily write quota: quiet during the switch, then at most one push a day; retried every run
+    if (Date.now() >= QUIET_UNTIL && cron === '10 * * * *' && now.hh === 9) {
+      await push(env, 'error', { title: 'קלף חם – תקלה', message: `יצירת מבנה מסד הנתונים נכשלת.\n${'error' in schema ? schema.error.slice(0, 300) : ''}`, priority: 3 });
+    }
+    return;
+  }
+  if (schema.state === 'created') { try { await env.DB.load(); } catch { /* counter starts next run */ } }
+  await finishMigration(env);
   if (cron === '10 * * * *') {
     if (now.hh < 9 || now.hh > 23) return;
     await tracked(env, 'draws', () => jobDraws(env));
@@ -433,17 +461,24 @@ async function publicSummary(env: AppEnv) {
   };
 }
 
+let schemaReady = false; // per isolate: once seen, never checked again
+
 async function handle(req: Request, env: AppEnv, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
 
   if (path === '/' ) return Response.redirect(env.WEB_URL, 302);
+  if (!schemaReady) {
+    const st = await ensureSchema(env.DB, false);
+    if (st.state !== 'ready') return err('מסד הנתונים בהקמה – הוא ייווצר בריצה הקרובה של השרת. נסו שוב בעוד שעה.', 503);
+    schemaReady = true;
+  }
   if (path === '/api/public' && req.method === 'GET') return json(await publicSummary(env), 200, { 'cache-control': 'public, max-age=30' });
   if (path === '/api/rules' && req.method === 'GET') return json({ rules: RULES, ev: evTable(RULES, await activePromoFactor(env)) });
-  // draws newer than the static archive (D1). The apps merge them with /archive/*.json from Pages.
+  // draws newer than the static archive (D1). The apps merge them with archive/*.json from GitHub Pages.
   if (path === '/api/recent' && req.method === 'GET') return json({ draws: await recentDraws(env) }, 200, { 'cache-control': 'public, max-age=60' });
-  if (path === '/api/usage' && req.method === 'GET') return json({ date: env.DB.utcDate(), rowsWrittenToday: env.DB.total, softLimit: 50000, dailyLimit: 100000 });
+  if (path === '/api/usage' && req.method === 'GET') return json({ date: env.DB.utcDate(), rowsWrittenToday: env.DB.total, softLimit: 50000, dailyLimit: 100000, migration: await getMeta(env, 'migration', null) });
   if (path === '/api/fairness' && req.method === 'GET') return json(await getMeta(env, 'bias', null));
   if (path === '/api/health') {
     const keys = ['draws', 'promos', 'fairness', 'prune', 'rules', 'morning', 'summary'];

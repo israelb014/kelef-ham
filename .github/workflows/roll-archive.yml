@@ -1,9 +1,9 @@
 name: Monthly archive roll
 
 # On the 1st of every month: moves last month's draws from D1 (read through the Worker's public /api/recent)
-# into the static archive (web/public/archive/<year>.json + manifest.json), commits with [skip ci] and deploys Pages.
-# The Worker deletes those rows from D1 only after the deployed manifest contains them (daily job "prune"),
-# so a failed or skipped deploy never loses a draw.
+# into the static archive (archive/<year>.json + manifest.json), commits with [skip ci] and publishes GitHub Pages
+# (built-in GITHUB_TOKEN only). The Worker deletes those rows from D1 only after the live manifest contains them
+# (daily job "prune"), so a failed deploy never loses a draw.
 on:
   schedule:
     - cron: '23 1 1 * *'   # 01:23 UTC on the 1st (03:23/04:23 Israel)
@@ -23,6 +23,8 @@ concurrency:
 jobs:
   roll:
     runs-on: ubuntu-latest
+    outputs:
+      added: ${{ steps.roll.outputs.added }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
@@ -41,23 +43,15 @@ jobs:
         run: |
           git config user.name "kelef-ham-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add web/public/archive
+          git add archive
           git commit -m "archive: roll ${{ steps.roll.outputs.added }} draws up to ${{ steps.roll.outputs.last }} [skip ci]"
           for i in 1 2 3 4; do git push origin HEAD:main && break; sleep $((i * 5)); git pull --rebase origin main; done
-      - name: Deploy Pages
-        if: steps.roll.outputs.added && steps.roll.outputs.added != '0'
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-        run: |
-          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
-            echo "::warning::CLOUDFLARE_API_TOKEN is not set – the archive was committed but not deployed. The draws stay in D1 (nothing is lost) until the next Pages deploy (npm run deploy:web)."
-            exit 0
-          fi
-          npm run build
-          npx wrangler pages deploy web/dist --project-name kelef-ham --branch main --commit-dirty=true
-      - name: Check the live manifest
-        if: steps.roll.outputs.added && steps.roll.outputs.added != '0'
-        run: |
-          sleep 20
-          curl -s https://kelef-ham.pages.dev/archive/manifest.json | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const m=JSON.parse(s);console.log('live archive:',m.total,'draws, last',m.lastDate,m.lastNo)})"
+
+  pages:
+    needs: roll
+    if: needs.roll.outputs.added && needs.roll.outputs.added != '0'
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/pages.yml

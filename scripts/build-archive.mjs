@@ -1,4 +1,4 @@
-// Builds the static archive (web/public/archive/<year>.json + manifest.json) from the official CSV.
+// Builds the static archive (archive/<year>.json + manifest.json) from the official CSV.
 // Runs on THIS machine (pais.co.il blocks many cloud hosts). Nothing is written to D1.
 //   npx tsx scripts/build-archive.mjs [file.csv]
 import { writeFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
@@ -7,7 +7,7 @@ import { buildArchive } from '../src/shared/archive';
 import { RULES } from '../src/shared/rules';
 import { weekday } from '../src/shared/time';
 
-const OUT = 'web/public/archive';
+const OUT = 'archive';
 const csvPath = process.argv.find((a) => a.endsWith('.csv'));
 let text;
 if (csvPath) text = readFileSync(csvPath, 'latin1');

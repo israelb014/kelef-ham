@@ -24,6 +24,7 @@
     "tests"
   ],
   "exclude": [
-    "tests/archive.test.ts"
+    "tests/archive.test.ts",
+    "tests/schema.test.ts"
   ]
 }
