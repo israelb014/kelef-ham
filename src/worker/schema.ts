@@ -2,7 +2,7 @@
 // write runs every statement (all idempotent) and stores meta "schema" = SCHEMA_VERSION.
 // Writes cost free-plan quota, so there is no migrations table and no secondary index a query doesn't use.
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export const SCHEMA_SQL = `
 -- Only draws newer than the static archive on GitHub Pages (normally less than a month; the monthly roll moves them out).
@@ -79,7 +79,28 @@ CREATE TABLE IF NOT EXISTS auth_fails (ip TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS auth_fails_ip ON auth_fails(ip, at);
 `;
 
-/** The statements one by one (comments stripped), for D1 batch(). */
-export const SCHEMA_STATEMENTS: string[] = SCHEMA_SQL
+/** Version 2 (v1.1.0, Lotto): one new table, one new column. Existing tickets, money and settings stay. */
+export const SCHEMA_V2_SQL = `
+-- Lotto draws newer than the static archive. One row per draw; the prize tables as JSON. No secondary index.
+CREATE TABLE IF NOT EXISTS lotto_draws (
+  no INTEGER PRIMARY KEY,
+  date TEXT NOT NULL,
+  time TEXT,
+  nums TEXT NOT NULL,            -- "a.b.c.d.e.f"
+  strong INTEGER NOT NULL,
+  first INTEGER, second INTEGER, -- announced first/second prize (regular form)
+  reg TEXT, dbl TEXT,            -- JSON [{w,a}] x 8 tiers
+  paid INTEGER,
+  source TEXT NOT NULL,
+  added_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`;
+/** Added only when the column is missing (ALTER TABLE has no IF NOT EXISTS). */
+export const ALTER_TICKETS_LOTTERY = "ALTER TABLE tickets ADD COLUMN lottery TEXT NOT NULL DEFAULT 'chance'";
+
+const split = (sql: string) => sql
   .split('\n').map((l) => l.replace(/--.*$/, '')).join('\n')
   .split(';').map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean);
+/** The statements one by one (comments stripped), for D1 batch(). */
+export const SCHEMA_STATEMENTS: string[] = split(SCHEMA_SQL);
+export const SCHEMA_V2_STATEMENTS: string[] = split(SCHEMA_V2_SQL);

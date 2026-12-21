@@ -4,24 +4,16 @@ import { evForTicket, evTable, ticketCost, ticketPrize, validateTicket, bestForP
 import { parseCsv, parsePaisPage, parsePaisResults, rulesFingerprint, pagePrizeTable, findPromos, type ParsedDraw } from '../shared/parse';
 import { decodeArchive, type Manifest, type YearFile } from '../shared/archive';
 import { Db } from './db';
+import { type Env, type AppEnv, CORS, json, err, fetchText, getMeta, setMeta, randomToken, push, fmtMoney } from './common';
+export type { Env, AppEnv };
 import { ensureSchema, QUIET_UNTIL } from './bootstrap';
+import { jobLotto, lottoRec, lottoRecLines, createLottoTicket, jobLottoRules, pruneLotto, lottoPublic, recentLotto, type LottoRec } from './lotto';
+import type { LottoTicket } from '../shared/lotto';
 import { aggregate, decideBias, splitForBias, runTests, type BiasDecision } from '../shared/stats';
 import { budgetState, type MonthMoney } from '../shared/money';
 import { recommend, type Recommendation } from '../shared/strategy';
 import { ilParts, nextDraw, heSlot } from '../shared/time';
 
-export interface Env {
-  DB: D1Database;
-  PERSONAL_CODE: string;
-  NTFY_TOPIC: string;
-  PUBLIC_URL: string; // this Worker
-  WEB_URL: string;    // Pages site
-  ARCHIVE_URL: string; // static archive on GitHub Pages (…/archive/)
-}
-/** Env as the code sees it: DB is the counting wrapper. */
-export type AppEnv = Omit<Env, 'DB'> & { DB: Db };
-
-const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 const PAIS_RESULTS = 'https://www.pais.co.il/chance/';
 const PAIS_HOME = 'https://www.pais.co.il/';
 const PAIS_BACKUP = 'https://www.paisresults.co.il/index.php?t=chance';
@@ -29,27 +21,6 @@ const DEFAULT_BUDGET = 200;
 const TOKEN_TTL_MS = 24 * 3600e3;
 
 // ---------------- helpers ----------------
-const CORS = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'content-type, x-kh-code', 'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS', 'access-control-max-age': '86400' };
-const json = (data: unknown, status = 200, extra: Record<string, string> = {}) =>
-  new Response(JSON.stringify(data), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...CORS, ...extra } });
-const err = (message: string, status = 400) => json({ error: message }, status);
-
-async function fetchText(url: string, timeoutMs = 20000): Promise<string> {
-  const r = await fetch(url, { headers: { 'user-agent': UA, 'accept-language': 'he-IL,he;q=0.9' }, signal: AbortSignal.timeout(timeoutMs) });
-  if (!r.ok) throw new Error(`${url} → HTTP ${r.status}`);
-  const t = await r.text();
-  if (!t) throw new Error(`${url} → empty body`);
-  return t;
-}
-
-async function getMeta<T>(env: AppEnv, k: string, fallback: T): Promise<T> {
-  const row = await env.DB.prepare('SELECT v FROM meta WHERE k = ?').bind(k).first<{ v: string }>();
-  return row ? (JSON.parse(row.v) as T) : fallback;
-}
-async function setMeta(env: AppEnv, k: string, v: unknown) {
-  await env.DB.prepare("INSERT INTO meta (k, v, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at").bind(k, JSON.stringify(v)).run();
-}
-
 function timingSafeEqual(a: string, b: string): boolean {
   const ea = new TextEncoder().encode(a), eb = new TextEncoder().encode(b);
   let diff = ea.length ^ eb.length;
@@ -69,28 +40,6 @@ async function authorized(req: Request, env: AppEnv): Promise<Response | null> {
     await env.DB.prepare('DELETE FROM auth_fails WHERE at < ?').bind(since).run();
   }
   return err('קוד אישי שגוי', 401);
-}
-
-function randomToken(bytes = 24): string {
-  return [...crypto.getRandomValues(new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-// ---------------- push ----------------
-interface PushOpts { title: string; message: string; priority?: 1 | 2 | 3 | 4 | 5; tags?: string[]; actions?: unknown[]; click?: string }
-async function push(env: AppEnv, kind: string, o: PushOpts): Promise<boolean> {
-  let ok = false;
-  try {
-    const r = await fetch('https://ntfy.sh/', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ topic: env.NTFY_TOPIC, title: o.title, message: o.message, priority: o.priority ?? 3, tags: o.tags, actions: o.actions, click: o.click ?? env.WEB_URL }),
-    });
-    ok = r.ok;
-  } catch { ok = false; }
-  try {
-    if (env.DB.nonEssentialAllowed) await env.DB.prepare('INSERT INTO push_log (kind, title, ok) VALUES (?, ?, ?)').bind(kind, o.title, ok ? 1 : 0).run();
-  } catch { /* the log is optional (e.g. no schema yet) */ }
-  return ok;
 }
 
 // ---------------- draws ----------------
@@ -172,7 +121,7 @@ async function pushDraw(env: AppEnv, d: ParsedDraw, results: { ticket: number; n
 interface TicketRow { id: number; created_at: string; month: string; game: GameId; picks: string; stake: number; draws: number; first_no: number; cost: number; ev: number; source: string; note: string | null }
 
 async function checkTickets(env: AppEnv, d: ParsedDraw): Promise<{ ticket: number; net: number }[]> {
-  const { results: tickets } = await env.DB.prepare('SELECT * FROM tickets WHERE first_no <= ?1 AND first_no + draws > ?1 AND id NOT IN (SELECT ticket_id FROM ticket_results WHERE draw_no = ?1)').bind(d.no).all<TicketRow>();
+  const { results: tickets } = await env.DB.prepare("SELECT * FROM tickets WHERE lottery = 'chance' AND first_no <= ?1 AND first_no + draws > ?1 AND id NOT IN (SELECT ticket_id FROM ticket_results WHERE draw_no = ?1)").bind(d.no).all<TicketRow>();
   const out: { ticket: number; net: number }[] = [];
   for (const t of tickets) {
     const picks = JSON.parse(t.picks) as Picks;
@@ -191,13 +140,13 @@ async function checkTickets(env: AppEnv, d: ParsedDraw): Promise<{ ticket: numbe
   return out;
 }
 
-const fmtMoney = (x: number) => `${x.toLocaleString('he-IL', { maximumFractionDigits: 2 })} ₪`;
 function picksText(p: Picks): string {
   return p.map((a, s) => (a.length ? `${RULES.deck.suits[s].symbol}${a.map((c) => RULES.deck.cards[c]).join('/')}` : '')).filter(Boolean).join(' ');
 }
 
 // ---------------- personal data ----------------
-interface Settings { budget: number; profile: Profile }
+/** lottoAlert: first-prize amount for the jackpot push; null = automatic (EV in the top quarter of the last year). */
+interface Settings { budget: number; profile: Profile; lottoAlert?: number | null }
 const getSettings = (env: AppEnv) => getMeta<Settings>(env, 'settings', { budget: DEFAULT_BUDGET, profile: 'small' });
 
 async function monthMoney(env: AppEnv, month: string): Promise<MonthMoney> {
@@ -213,6 +162,13 @@ async function allMonths(env: AppEnv): Promise<MonthMoney[]> {
   for (const r of a) map.set(r.month, { month: r.month, spent: r.spent, won: 0, expected: r.expected });
   for (const r of b) { const m = map.get(r.month) ?? { month: r.month, spent: 0, won: 0, expected: 0 }; m.won = r.won; map.set(r.month, m); }
   return [...map.values()].sort((x, y) => y.month.localeCompare(x.month));
+}
+
+/** This month per game, for the money screen (the budget itself is shared). */
+async function moneyByGame(env: AppEnv, month: string) {
+  const { results: a } = await env.DB.prepare('SELECT lottery, COALESCE(SUM(cost),0) AS spent, COUNT(*) AS n FROM tickets WHERE month = ? GROUP BY lottery').bind(month).all<{ lottery: string; spent: number; n: number }>();
+  const { results: b } = await env.DB.prepare('SELECT t.lottery AS lottery, COALESCE(SUM(r.net),0) AS won FROM ticket_results r JOIN tickets t ON t.id = r.ticket_id WHERE r.month = ? GROUP BY t.lottery').bind(month).all<{ lottery: string; won: number }>();
+  return ['chance', 'lotto'].map((g) => ({ lottery: g, spent: a.find((x) => x.lottery === g)?.spent ?? 0, tickets: a.find((x) => x.lottery === g)?.n ?? 0, won: b.find((x) => x.lottery === g)?.won ?? 0 }));
 }
 
 async function activePromoFactor(env: AppEnv): Promise<number> {
@@ -253,49 +209,74 @@ async function createTicket(env: AppEnv, spec: TicketSpec, source: string, note:
 }
 
 // ---------------- jobs ----------------
+/** Morning push. On a Lotto day the Lotto form rides in the same push; both come from the one shared budget. */
 async function jobMorning(env: AppEnv, force = false) {
   const now = ilParts();
   if (!force && now.wd === 6) return { skipped: 'shabbat' };
   if (!force && (await getMeta<string | null>(env, 'morning_sent', null)) === now.date) return { skipped: 'already sent' };
   const { rec, reason } = await todaysRec(env, { create: true });
-  if (!rec) return { skipped: reason };
+  const settings = await getSettings(env);
+  const b = budgetState(await monthMoney(env, now.month), settings.budget);
+  const { rec: lrec } = await lottoRec(env, { remaining: b.remaining - (rec?.cost ?? 0), profile: settings.profile, create: true });
+  if (!rec && !lrec) return { skipped: reason };
   const last = await lastKnown(env);
   const nd = nextDraw({ no: last.no, date: last.date, time: last.time });
-  const token = randomToken();
-  const spec: TicketSpec = { game: rec.game, picks: rec.picks, stake: rec.stake, draws: rec.draws };
-  await env.DB.prepare('INSERT INTO buy_tokens (token, payload, expires_at) VALUES (?, ?, ?)').bind(token, JSON.stringify(spec), Date.now() + TOKEN_TTL_MS).run();
+  const chanceSpec: TicketSpec | undefined = rec ? { game: rec.game, picks: rec.picks, stake: rec.stake, draws: rec.draws } : undefined;
+  const lines: string[] = [];
+  if (rec) lines.push(
+    `🃏 ${rec.gameHe} · ${rec.stake} ₪ · הגרלה ${nd.no} – ${heSlot(nd)}`,
+    `  קלפים: ${picksText(rec.picks)}`,
+    `  החזר צפוי: ${(rec.evPerShekel * 100).toFixed(1)}%${rec.biased ? ' · מצב הטיה פעיל' : ' · הקלפים באקראי, אין קלף "חם"'}`,
+  );
+  if (lrec) lines.push(...lottoRecLines(lrec));
+  // one single-use token per button; each carries exactly what it records
+  const tokens: { label: string; payload: { chance?: TicketSpec; lotto?: LottoTicket } }[] = [];
+  if (rec && lrec) tokens.push({ label: 'קניתי ✓', payload: { chance: chanceSpec, lotto: lrec.ticket } }, { label: "רק צ'אנס", payload: { chance: chanceSpec } }, { label: 'רק לוטו', payload: { lotto: lrec.ticket } });
+  else if (rec) tokens.push({ label: 'קניתי ✓', payload: { chance: chanceSpec } });
+  else if (lrec) tokens.push({ label: 'קניתי ✓', payload: { lotto: lrec.ticket } });
+  const actions = [];
+  const made: string[] = [];
+  for (const t of tokens) {
+    const token = randomToken();
+    await env.DB.prepare('INSERT INTO buy_tokens (token, payload, expires_at) VALUES (?, ?, ?)').bind(token, JSON.stringify(t.payload), Date.now() + TOKEN_TTL_MS).run();
+    actions.push({ action: 'http', label: t.label, url: `${env.PUBLIC_URL}/api/buy/${token}`, method: 'POST', clear: true });
+    made.push(token);
+  }
   const ok = await push(env, 'morning', {
-    title: '🔥 קלף חם – הטופס של היום',
-    message: [
-      `${rec.gameHe} · השקעה ${rec.stake} ₪`,
-      `קלפים: ${picksText(rec.picks)}`,
-      `הגרלה ${nd.no} – ${heSlot(nd)}`,
-      `החזר צפוי: ${(rec.evPerShekel * 100).toFixed(1)}% (בממוצע חוזרים ${(rec.evPerShekel * rec.stake).toFixed(2)} ₪ מכל ${rec.stake} ₪)`,
-      rec.biased ? 'מצב הטיה פעיל: הקלפים נבחרו לפי בדיקת ההוגנות.' : 'הקלפים נבחרו באקראי – אין קלף "חם" באמת.',
-    ].join('\n'),
+    title: lrec ? '🔥 קלף חם – טופס לוטו להיום' : '🔥 קלף חם – הטופס של היום',
+    message: lines.join('\n'),
     priority: 3,
-    actions: [{ action: 'http', label: 'קניתי ✓', url: `${env.PUBLIC_URL}/api/buy/${token}`, method: 'POST', clear: true }],
+    actions,
   });
   if (ok && !force) await setMeta(env, 'morning_sent', now.date); // a forced (test) push does not replace the real one
-  return { sent: ok, token: force ? token : undefined };
+  return { sent: ok, chance: !!rec, lotto: !!lrec, tokens: force ? made : undefined };
 }
 
 async function jobSummary(env: AppEnv, force = false) {
   const now = ilParts();
   const today = now.date;
-  const res = await env.DB.prepare('SELECT COUNT(*) AS n, SUM(net > 0) AS wins, COALESCE(SUM(net),0) AS won FROM ticket_results WHERE draw_date = ?').bind(today).first<{ n: number; wins: number; won: number }>();
   const startUtc = new Date(Date.now() - 36 * 3600e3).toISOString();
-  const { results: bought } = await env.DB.prepare('SELECT cost, created_at FROM tickets WHERE created_at >= ?').bind(startUtc).all<{ cost: number; created_at: string }>();
-  const spentToday = bought.filter((t) => ilParts(Date.parse(t.created_at)).date === today).reduce((s, t) => s + t.cost, 0);
-  if (!force && !res?.n && !spentToday) return { skipped: 'no active tickets today' };
+  // results checked today (Lotto results of last night arrive this morning) and tickets saved today, per game
+  const { results: checked } = await env.DB.prepare('SELECT r.net, r.checked_at, t.lottery FROM ticket_results r JOIN tickets t ON t.id = r.ticket_id WHERE r.checked_at >= ?').bind(startUtc).all<{ net: number; checked_at: string; lottery: string }>();
+  const { results: bought } = await env.DB.prepare('SELECT cost, created_at, lottery FROM tickets WHERE created_at >= ?').bind(startUtc).all<{ cost: number; created_at: string; lottery: string }>();
+  const isToday = (iso: string) => ilParts(Date.parse(iso)).date === today;
+  const per = (g: string) => {
+    const rs = checked.filter((r) => r.lottery === g && isToday(r.checked_at));
+    return { n: rs.length, wins: rs.filter((r) => r.net > 0).length, won: rs.reduce((a, r) => a + r.net, 0), spent: bought.filter((t) => t.lottery === g && isToday(t.created_at)).reduce((a, t) => a + t.cost, 0) };
+  };
+  const ch = per('chance'), lo = per('lotto');
+  const res = { n: ch.n + lo.n, wins: ch.wins + lo.wins, won: ch.won + lo.won };
+  const spentToday = ch.spent + lo.spent;
+  if (!force && !res.n && !spentToday) return { skipped: 'no active tickets today' };
   const settings = await getSettings(env);
   const b = budgetState(await monthMoney(env, now.month), settings.budget);
-  const net = (res?.won ?? 0) - spentToday;
+  const net = res.won - spentToday;
   const ok = await push(env, 'summary', {
     title: 'קלף חם – סיכום היום',
     message: [
-      `נבדקו ${res?.n ?? 0} טפסים, ${res?.wins ?? 0} זכו.`,
-      `נטו היום: ${net >= 0 ? '+' : '−'}${fmtMoney(Math.abs(net))} (הוצאה ${fmtMoney(spentToday)}, זכיות ${fmtMoney(res?.won ?? 0)})`,
+      `נבדקו ${res.n} טפסים, ${res.wins} זכו.`,
+      ...[["צ'אנס", ch], ['לוטו', lo]].filter(([, g]) => (g as typeof ch).n || (g as typeof ch).spent).map(([he, g]) => { const x = g as typeof ch; return `${he}: ${x.n} נבדקו, ${x.wins} זכו · הוצאה ${fmtMoney(x.spent)} · זכיות ${fmtMoney(x.won)}`; }),
+      `נטו היום: ${net >= 0 ? '+' : '−'}${fmtMoney(Math.abs(net))} (הוצאה ${fmtMoney(spentToday)}, זכיות ${fmtMoney(res.won)})`,
       `תקציב החודש: נשארו ${fmtMoney(b.remaining)} מתוך ${fmtMoney(settings.budget)}${b.locked ? ` · נעול ${fmtMoney(b.locked)}` : ''}`,
     ].join('\n'),
     priority: 3,
@@ -397,11 +378,21 @@ async function tracked(env: AppEnv, name: string, fn: () => Promise<unknown>) {
 /** First run after the schema exists: fill every draw since the static archive ends, then one push. */
 async function finishMigration(env: AppEnv) {
   const m = await getMeta<{ state: string } | null>(env, 'migration', null);
-  if (!m || m.state !== 'pending') return;
+  const lm = await getMeta<{ state: string } | null>(env, 'lotto_migration', null);
+  const chancePending = m?.state === 'pending', lottoPending = lm?.state === 'pending';
+  if (!chancePending && !lottoPending) return;
+  let lottoN = 0;
+  if (lottoPending) {
+    const lr = (await tracked(env, 'lotto', () => jobLotto(env, { quiet: true }))) as { added?: number[]; error?: string };
+    if (!lr || lr.error || !lr.added) return; // retried on the next run
+    lottoN = lr.added.length;
+    await setMeta(env, 'lotto_migration', { state: 'done', at: new Date().toISOString(), added: lottoN });
+  }
+  if (!chancePending) return;
   const r = (await tracked(env, 'draws', () => jobDraws(env, { quiet: true, strict: true }))) as { added?: number[]; error?: string };
   if (!r || r.error || !r.added) return; // retried on the next run
   const n = r.added.length;
-  await push(env, 'migration', { title: 'קלף חם', message: `קלף חם – המעבר הושלם, ${n} הגרלות הושלמו`, priority: 3, tags: ['white_check_mark'] });
+  await push(env, 'migration', { title: 'קלף חם', message: `קלף חם – המעבר הושלם, ${n} הגרלות הושלמו${lottoN ? `\nלוטו: ${lottoN} הגרלות` : ''}`, priority: 3, tags: ['white_check_mark'] });
   await setMeta(env, 'migration', { state: 'done', at: new Date().toISOString(), added: n, last: r.added.at(-1) ?? null });
 }
 
@@ -420,16 +411,21 @@ async function scheduled(cron: string, env: AppEnv) {
   if (cron === '10 * * * *') {
     if (now.hh < 9 || now.hh > 23) return;
     await tracked(env, 'draws', () => jobDraws(env));
+    const settings = await getSettings(env);
+    await tracked(env, 'lotto', () => jobLotto(env, { alertJackpot: settings.lottoAlert ?? null }));
     if (now.hh === 9) {
       await tracked(env, 'promos', () => jobPromos(env));
       await tracked(env, 'fairness', () => computeBias(env));
-      await tracked(env, 'prune', () => pruneRolled(env));
+      await tracked(env, 'prune', async () => ({ chance: await pruneRolled(env), lotto: await pruneLotto(env) }));
       if (env.DB.nonEssentialAllowed) {
         await env.DB.prepare('DELETE FROM buy_tokens WHERE expires_at < ?').bind(Date.now() - 7 * 864e5).run();
         await env.DB.prepare("DELETE FROM push_log WHERE at < datetime('now', '-60 days')").run();
       }
     }
-    if (now.wd === 0 && now.hh === 10) await tracked(env, 'rules', () => jobRules(env));
+    if (now.wd === 0 && now.hh === 10) {
+      await tracked(env, 'rules', () => jobRules(env));
+      await tracked(env, 'lotto-rules', () => jobLottoRules(env));
+    }
   } else if (cron === '30 * * * *') {
     if (now.hh === 9) await tracked(env, 'morning', () => jobMorning(env));
     if (now.hh === 21 && now.wd !== 6) await tracked(env, 'summary', () => jobSummary(env));
@@ -479,9 +475,12 @@ async function handle(req: Request, env: AppEnv, ctx: ExecutionContext): Promise
   // draws newer than the static archive (D1). The apps merge them with archive/*.json from GitHub Pages.
   if (path === '/api/recent' && req.method === 'GET') return json({ draws: await recentDraws(env) }, 200, { 'cache-control': 'public, max-age=60' });
   if (path === '/api/usage' && req.method === 'GET') return json({ date: env.DB.utcDate(), rowsWrittenToday: env.DB.total, softLimit: 50000, dailyLimit: 100000, migration: await getMeta(env, 'migration', null) });
+  if (path === '/api/lotto/public' && req.method === 'GET') return json(await lottoPublic(env), 200, { 'cache-control': 'public, max-age=30' });
+  // Lotto draws newer than the static archive (D1). The apps merge them with archive/lotto/*.json.
+  if (path === '/api/lotto/recent' && req.method === 'GET') return json({ draws: await recentLotto(env) }, 200, { 'cache-control': 'public, max-age=60' });
   if (path === '/api/fairness' && req.method === 'GET') return json(await getMeta(env, 'bias', null));
   if (path === '/api/health') {
-    const keys = ['draws', 'promos', 'fairness', 'prune', 'rules', 'morning', 'summary'];
+    const keys = ['draws', 'lotto', 'promos', 'fairness', 'prune', 'rules', 'lotto-rules', 'morning', 'summary'];
     const out: Record<string, unknown> = {};
     for (const k of keys) out[k] = await getMeta(env, `health:${k}`, null);
     return json(out);
@@ -502,10 +501,15 @@ async function handle(req: Request, env: AppEnv, ctx: ExecutionContext): Promise
     const claim = await env.DB.prepare('UPDATE buy_tokens SET used_at = ? WHERE token = ? AND used_at IS NULL').bind(Date.now(), token).run();
     if (!claim.meta.changes) return json({ ok: true, already: true });
     try {
-      const t = await createTicket(env, JSON.parse(row.payload) as TicketSpec, 'push', null);
-      await env.DB.prepare('UPDATE buy_tokens SET ticket_id = ? WHERE token = ?').bind(t.id, token).run();
-      if ((req.headers.get('content-type') ?? '').includes('form')) return page('נרשם ✓', `טופס #${t.id} נרשם להגרלה ${t.first_no}.`);
-      return json({ ok: true, ticket: t });
+      const raw = JSON.parse(row.payload) as TicketSpec | { chance?: TicketSpec; lotto?: LottoTicket };
+      const p = 'game' in raw ? { chance: raw as TicketSpec } : raw;
+      const made: { id: number; first_no: number; lottery: string }[] = [];
+      if (p.chance) { const t = await createTicket(env, p.chance, 'push', null); made.push({ id: t.id, first_no: t.first_no, lottery: 'chance' }); }
+      if (p.lotto) { const t = await createLottoTicket(env, p.lotto, 'push', null); made.push({ id: t.id, first_no: t.first_no, lottery: 'lotto' }); }
+      await env.DB.prepare('UPDATE buy_tokens SET ticket_id = ? WHERE token = ?').bind(made[0]?.id ?? null, token).run();
+      const text = made.map((t) => `טופס ${t.lottery === 'lotto' ? 'לוטו' : "צ'אנס"} #${t.id} נרשם להגרלה ${t.first_no}.`).join('<br>');
+      if ((req.headers.get('content-type') ?? '').includes('form')) return page('נרשם ✓', text);
+      return json({ ok: true, ticket: made[0], tickets: made });
     } catch (e) {
       await env.DB.prepare('UPDATE buy_tokens SET used_at = NULL WHERE token = ?').bind(token).run();
       return err(String(e), 500);
@@ -523,12 +527,14 @@ async function handle(req: Request, env: AppEnv, ctx: ExecutionContext): Promise
     const months = await allMonths(env);
     const cur = months.find((m) => m.month === now.month) ?? { month: now.month, spent: 0, won: 0, expected: 0 };
     const { rec, reason } = await todaysRec(env, { create: true });
-    const { results: tickets } = await env.DB.prepare('SELECT * FROM tickets ORDER BY id DESC LIMIT 300').all<TicketRow>();
+    const budget = budgetState(cur, settings.budget);
+    const lotto = await lottoRec(env, { remaining: budget.remaining - (rec?.cost ?? 0), profile: settings.profile, create: true });
+    const { results: tickets } = await env.DB.prepare('SELECT * FROM tickets ORDER BY id DESC LIMIT 300').all<TicketRow & { lottery: string }>();
     const ids = tickets.map((t) => t.id);
     const results = ids.length ? (await env.DB.prepare(`SELECT * FROM ticket_results WHERE ticket_id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all()).results : [];
     const last = await lastKnown(env);
     return json({
-      settings, months, budget: budgetState(cur, settings.budget), rec, recReason: reason,
+      settings, months, budget, rec, recReason: reason, lottoRec: lotto.rec, lottoRecReason: lotto.reason, byGame: await moneyByGame(env, now.month),
       tickets: tickets.map((t) => ({ ...t, picks: JSON.parse(t.picks) })), results, lastNo: last?.no ?? 0,
     });
   }
@@ -537,15 +543,20 @@ async function handle(req: Request, env: AppEnv, ctx: ExecutionContext): Promise
     const cur = await getSettings(env);
     const budget = b.budget === undefined ? cur.budget : Math.round(Number(b.budget));
     const profile = b.profile ?? cur.profile;
+    const lottoAlert = b.lottoAlert === undefined ? cur.lottoAlert ?? null : b.lottoAlert === null ? null : Math.round(Number(b.lottoAlert));
     if (!(budget >= 0 && budget <= 100000)) return err('תקציב לא חוקי');
     if (!(profile in PROFILES)) return err('פרופיל לא חוקי');
-    await setMeta(env, 'settings', { budget, profile });
-    if (profile !== cur.profile) await env.DB.prepare('DELETE FROM meta WHERE k = ?').bind(`rec:${ilParts().date}`).run();
-    return json({ ok: true, settings: { budget, profile } });
+    if (lottoAlert !== null && !(lottoAlert >= 1_000_000 && lottoAlert <= 100_000_000)) return err('סף התראת קופה לא חוקי');
+    await setMeta(env, 'settings', { budget, profile, lottoAlert });
+    if (profile !== cur.profile) await env.DB.prepare('DELETE FROM meta WHERE k IN (?, ?)').bind(`rec:${ilParts().date}`, `lrec:${ilParts().date}`).run();
+    return json({ ok: true, settings: { budget, profile, lottoAlert } });
   }
   if (path === '/api/tickets' && req.method === 'POST') {
-    const b = (await req.json()) as TicketSpec & { source?: string; note?: string };
+    const b = (await req.json()) as TicketSpec & { source?: string; note?: string; lottery?: string; ticket?: LottoTicket };
     const source = ['manual', 'generator'].includes(b.source ?? '') ? b.source! : 'manual';
+    if (b.lottery === 'lotto') {
+      try { return json({ ok: true, ticket: await createLottoTicket(env, b.ticket as LottoTicket, source, b.note?.slice(0, 200) ?? null) }); } catch (e) { return err(e instanceof Error ? e.message : String(e)); }
+    }
     try {
       return json({ ok: true, ticket: await createTicket(env, { game: b.game, picks: b.picks, stake: Number(b.stake), draws: Number(b.draws ?? 1) }, source, b.note?.slice(0, 200) ?? null) });
     } catch (e) { return err(e instanceof Error ? e.message : String(e)); }
@@ -561,7 +572,8 @@ async function handle(req: Request, env: AppEnv, ctx: ExecutionContext): Promise
     const jobs: Record<string, () => Promise<unknown>> = {
       draws: () => jobDraws(env), morning: () => jobMorning(env, force), summary: () => jobSummary(env, force),
       promos: () => jobPromos(env), fairness: () => computeBias(env).then((d) => ({ active: d.active, biasedCards: d.biasedCards, n: d.discoveryN + d.validationN })), rules: () => jobRules(env, force),
-      prune: () => pruneRolled(env),
+      prune: async () => ({ chance: await pruneRolled(env), lotto: await pruneLotto(env) }),
+      lotto: async () => jobLotto(env, { alertJackpot: (await getSettings(env)).lottoAlert ?? null }), 'lotto-rules': () => jobLottoRules(env, force),
     };
     if (!job || !jobs[job]) return err('unknown job');
     try { return json({ ok: true, result: await tracked(env, job, jobs[job]) }); } catch (e) { return err(String(e), 500); }

@@ -25,6 +25,8 @@
   ],
   "exclude": [
     "tests/archive.test.ts",
-    "tests/schema.test.ts"
+    "tests/schema.test.ts",
+    "tests/worker-day.test.ts",
+    "tests/helpers"
   ]
 }

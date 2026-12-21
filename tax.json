@@ -1,0 +1,23 @@
+{
+  "source": {
+    "authority": "https://www.gov.il/BlobFolder/generalpage/income-tax-monthly-deductions-booklet/he/generalInformation_income-tax-monthly-deductions-booklet_monthly-deductions-booklet-2026.pdf",
+    "authorityNote": "רשות המסים, לוח עזר לחישוב מס הכנסה לשנת 2026: 'תקרת הפטור – השתכרות או ריווח מהימורים, מהגרלות ומפרסים (9(28)): 33,840 להגרלה/פרס'; מס נוסף לפי סעיף 121ב: 3% מעל 721,560 ₪, ועוד 2% על הכנסה ממקורות הוניים.",
+    "circular": "https://www.gov.il/BlobFolder/policy/income-tax-professional-inst-17-2004/he/Policy_IncomeTaxInst_hoz17-2004.pdf",
+    "circularNote": "חוזר מס הכנסה 17/2004: פטור מלא עד התקרה; פטור חלקי עד כפל התקרה – הפטור = התקרה פחות ההפרש בין הזכייה לתקרה.",
+    "ordinance": "https://www.gov.il/he/pages/law_pkudat_mas_hachnasa",
+    "ordinanceNote": "פקודת מס הכנסה, סעיף 124ב: שיעור המס על השתכרות מהימורים, הגרלות ופעילות נושאת פרסים – 35%. תקנות מס הכנסה (ניכוי מתשלום בשל הימורים, הגרלות או פעילות נושאת פרסים) מחייבות את המשלם לנכות את המס במקור.",
+    "payer": "https://www.pais.co.il/info/tax.aspx",
+    "payerNote": "מפעל הפיס מנכה את המס מסכום הזכייה (ניכוי במקור), לפי טופס/פרס.",
+    "checkedAt": "2026-12-21"
+  },
+  "rate": 0.35,
+  "exempt": 33840,
+  "noExemptFrom": 67680,
+  "withheldAtSource": true,
+  "perPrize": true,
+  "surtaxFrom": 721560,
+  "surtaxRate": 0.05,
+  "surtaxNote": "3% מס יסף (סעיף 121ב) + 2% על הכנסה ממקורות הוניים. מס היסף הוא שנתי ונגבה בשומה, לא בניכוי במקור; כאן הוא מחושב על הזכייה עצמה כהערכה שמרנית.",
+  "validFrom": "2026-01-01",
+  "formula": "עד הפטור: 0. בין הפטור לפעמיים הפטור: 35% × (פרס − (פטור − (פרס − פטור))) = 35% × (פרס − פטור) × 2. מעל פעמיים הפטור: 35% מכל הפרס. מעל 721,560: עוד 5% על החלק העודף."
+}
