@@ -7,6 +7,7 @@ import type { LottoManifest } from '../shared/lotto-archive';
 import { TAX } from '../shared/rules';
 import { sha256 } from '../shared/parse';
 import { ilParts } from '../shared/time';
+import { checkLotto, shadowPicksFor } from './shadow';
 
 export interface LottoNextState extends LottoNext { checkedAt: string; alertedNo?: number }
 interface LottoRow { no: number; date: string; time: string | null; nums: string; strong: number; first: number | null; second: number | null; reg: string | null; dbl: string | null; paid: number | null }
@@ -65,7 +66,8 @@ export async function jobLotto(env: AppEnv, opts: { quiet?: boolean; alertJackpo
       await insertLotto(env, d, 'pais');
       added.push(d.no);
       const results = await checkLottoTickets(env, d);
-      if (!opts.quiet) await pushLottoDraw(env, d, results);
+      const shadow = await checkLotto(env, d);
+      if (!opts.quiet) await pushLottoDraw(env, d, results, shadow);
     }
   }
   const nextState = await updateNext(env, next, m.model, opts.alertJackpot ?? null, !!opts.quiet);
@@ -105,10 +107,10 @@ export function jackpotWorthIt(next: Pick<LottoNext, 'first' | 'second'>, model:
 }
 const sampleTicket = (double: boolean): LottoTicket => ({ ...NEUTRAL_TICKET, double });
 
-async function pushLottoDraw(env: AppEnv, d: LottoDraw, results: { ticket: number; net: number }[]) {
+async function pushLottoDraw(env: AppEnv, d: LottoDraw, results: { ticket: number; net: number }[], shadow: string | null) {
   const t = results.length ? `נבדקו ${results.length} טפסי לוטו. ${results.some((r) => r.net > 0) ? 'יש זכייה!' : 'בלי זכייה.'}` : 'אין טפסי לוטו להגרלה הזאת.';
   const jackpot = (d.reg?.[0].w ?? 0) + (d.dbl?.[0].w ?? 0);
-  await push(env, 'lotto-draw', { title: `לוטו ${d.no} – ${lottoText(d)}`, message: `${d.date.split('-').reverse().join('/')}\n${jackpot ? `בפרס הראשון זכו ${jackpot}.` : 'אין זוכה בפרס הראשון – הקופה עוברת להגרלה הבאה.'}\n${t}`, priority: 2 });
+  await push(env, 'lotto-draw', { title: `לוטו ${d.no} – ${lottoText(d)}`, message: `${d.date.split('-').reverse().join('/')}\n${jackpot ? `בפרס הראשון זכו ${jackpot}.` : 'אין זוכה בפרס הראשון – הקופה עוברת להגרלה הבאה.'}\n${t}${shadow ? `\n${shadow}` : ''}`, priority: 2 });
 }
 
 interface TicketRow { id: number; picks: string; draws: number; first_no: number; cost: number }
@@ -154,7 +156,9 @@ export async function lottoRec(env: AppEnv, o: { remaining: number; profile: 'sm
   const cost = ticketCost({ form: 'regular', double, tables: [{ nums: [], strong: [] }, { nums: [], strong: [] }] });
   if (cost > o.remaining) return { rec: null, reason: 'אין מספיק תקציב לטופס לוטו היום.' };
   const m = await getLottoManifest(env);
-  const ticket = randomTicket('regular', double, 2, cryptoRng, true);
+  const fresh = randomTicket('regular', double, 2, cryptoRng, true);
+  // the same numbers as this draw's shadow (same form), so buying the morning form marks it "שיחקתי בו"
+  const ticket = ((await shadowPicksFor(env, 'lotto', next.no, fresh)) as LottoTicket | null) ?? fresh;
   const ev = lottoEv(ticket, { first: next.first, second: next.second }, m.model);
   const rec: LottoRec = { date: now.date, drawNo: next.no, ticket, he: formHe(ticket), cost: ev.cost, ev: ev.ev, evLo: ev.evLo, evHi: ev.evHi, pop: ticket.tables.map((tb) => popularity(tb.nums).score), sharers: ev.sharers.expected, jackpot: next.first };
   await setMeta(env, key, rec);

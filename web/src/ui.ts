@@ -67,9 +67,10 @@ export function barChart(values: number[], expected: number, labels: string[], o
 export const SIM_COLORS = ['#E8603A', '#2E9FD0', '#B8921C', '#9B72E8', '#3BAE74'];
 
 /** Multi-series line chart, one y axis (net ₪), legend + end labels + crosshair tooltip. */
-export function lineChart(series: { name: string; points: number[] }[], xLabels: string[], opts: { yFmt?: (v: number) => string; aria?: string; legend?: boolean } = {}): string {
+/** endLabels: a short name per series, drawn at the line's end (direct labels); dash: stroke-dasharray for a series. */
+export function lineChart(series: { name: string; points: number[]; dash?: string }[], xLabels: string[], opts: { yFmt?: (v: number) => string; aria?: string; legend?: boolean; endLabels?: string[] } = {}): string {
   const yFmt = opts.yFmt ?? ((v: number) => `${Math.round(v / 1000)}k`);
-  const W = 340, H = 220, l = 46, r = 8, t = 10, b = 24;
+  const W = 340, H = 220, l = 46, r = opts.endLabels ? 62 : 8, t = 10, b = 24;
   const all = series.flatMap((s) => s.points);
   let min = Math.min(0, ...all), max = Math.max(0, ...all);
   if (min === max) max = min + 1;
@@ -79,11 +80,20 @@ export function lineChart(series: { name: string; points: number[] }[], xLabels:
   const ticks = 4;
   const grid = Array.from({ length: ticks + 1 }, (_, i) => min + ((max - min) * i) / ticks).map((v) => `<line class="grid" x1="${l}" x2="${W - r}" y1="${y(v)}" y2="${y(v)}"/><text x="${l - 6}" y="${y(v) + 4}" text-anchor="end">${esc(yFmt(v))}</text>`).join('');
   const zero = `<line x1="${l}" x2="${W - r}" y1="${y(0)}" y2="${y(0)}" stroke="#b59a8b" stroke-width="1"/>`;
-  const lines = series.map((s, k) => `<path d="${s.points.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('')}" fill="none" stroke="${SIM_COLORS[k]}" stroke-width="2" stroke-linejoin="round"/>`).join('');
-  const xl = [0, Math.floor(n / 2), n - 1].map((i, k) => `<text x="${x(i)}" y="${H - 6}" text-anchor="${['start', 'middle', 'end'][k]}">${esc(xLabels[i] ?? '')}</text>`).join('');
+  const lines = series.map((s, k) => `<path d="${s.points.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('')}" fill="none" stroke="${SIM_COLORS[k]}" stroke-width="2" stroke-linejoin="round"${s.dash ? ` stroke-dasharray="${s.dash}"` : ''}/>`).join('');
+  const xl = [...new Set([0, Math.floor(n / 2), n - 1])].map((i) => `<text x="${x(i)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}">${esc(xLabels[i] ?? '')}</text>`).join('');
+  // direct labels: at each line's last point, pushed apart so they never overlap
+  let ends = '';
+  if (opts.endLabels) {
+    const gap = 13, lo = t + 8, hi = H - b - 2;
+    const pos = series.map((s, k) => ({ k, y: y(s.points[s.points.length - 1] ?? 0) + 4 })).sort((a, c) => a.y - c.y);
+    for (let i = 0; i < pos.length; i++) pos[i].y = Math.max(pos[i].y, i ? pos[i - 1].y + gap : lo);
+    for (let i = pos.length - 1; i >= 0; i--) pos[i].y = Math.min(pos[i].y, i < pos.length - 1 ? pos[i + 1].y - gap : hi);
+    ends = pos.map(({ k, y: yy }) => `<text x="${(x(n - 1) + 5).toFixed(1)}" y="${yy.toFixed(1)}" text-anchor="start" style="fill:${SIM_COLORS[k]};font-weight:700">${esc(opts.endLabels![k] ?? '')}</text>`).join('');
+  }
   const legend = opts.legend === false ? '' : `<div class="legend">${series.map((s, k) => `<span><i style="background:${SIM_COLORS[k]}"></i>${esc(s.name)}</span>`).join('')}</div>`;
   const data = esc(JSON.stringify({ series: series.map((s) => s.points), names: series.map((s) => s.name), xLabels, n, l, r, W }));
-  return `<div class="linechart" style="position:relative" data-chart="${data}"><svg class="chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(opts.aria ?? 'יתרה לאורך זמן לכל אסטרטגיה')}">${grid}${zero}${lines}${xl}<line class="cross" x1="0" x2="0" y1="${t}" y2="${H - b}" stroke="#f7e9de" stroke-width="1" opacity="0"/></svg></div>${legend}`;
+  return `<div class="linechart" style="position:relative" data-chart="${data}"><svg class="chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(opts.aria ?? 'יתרה לאורך זמן לכל אסטרטגיה')}">${grid}${zero}${lines}${xl}${ends}<line class="cross" x1="0" x2="0" y1="${t}" y2="${H - b}" stroke="#f7e9de" stroke-width="1" opacity="0"/></svg></div>${legend}`;
 }
 
 // ---------- Lotto balls (SVG) ----------
@@ -132,7 +142,7 @@ export function wireCharts(root: HTMLElement) {
       cross.setAttribute('x1', String(px)); cross.setAttribute('x2', String(px)); cross.setAttribute('opacity', '.5');
       let tip = box.querySelector<HTMLElement>('.tip');
       if (!tip) { tip = document.createElement('div'); tip.className = 'tip'; tip.style.whiteSpace = 'normal'; tip.style.width = '170px'; box.append(tip); }
-      tip.innerHTML = `<b>${esc(d.xLabels[i])}</b><br>${d.names.map((nm: string, k: number) => `<span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${SIM_COLORS[k]}"></span> ${esc(nm)}: ${Math.round(d.series[k][i]).toLocaleString('he-IL')} ₪`).join('<br>')}`;
+      tip.innerHTML = `<b>${esc(d.xLabels[i])}</b><br>${d.names.map((nm: string, k: number) => `<span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${SIM_COLORS[k]}"></span> ${esc(nm)}: <span dir="ltr" style="unicode-bidi:isolate">${Math.round(d.series[k][i]).toLocaleString('he-IL')} ₪</span>`).join('<br>')}`;
       tip.style.left = `${(px / d.W) * rc.width}px`; tip.style.top = '20px'; tip.style.transform = `translate(${px / d.W > 0.5 ? '-105%' : '5%'}, 0)`;
     };
     svgEl.addEventListener('pointermove', move);

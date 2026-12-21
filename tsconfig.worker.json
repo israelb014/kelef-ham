@@ -20,7 +20,7 @@
   "include": [
     "src",
     "tests/archive.test.ts",
-    "tests/schema.test.ts",
+    "tests/schema.test.ts", "tests/shadow.test.ts",
     "tests/worker-day.test.ts",
     "tests/helpers"
   ]

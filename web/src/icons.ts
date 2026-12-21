@@ -33,5 +33,6 @@ export const ICONS = {
   flame: stroke('<path d="M12 3c3 3.5 6 6 6 10a6 6 0 0 1-12 0c0-2.3 1.2-4 2.6-5.4.1 1.7 1 2.8 2.2 3.1-.5-2.7.2-5.2 1.2-7.7z"/>'),
   alert: stroke('<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.5M12 17.2v.1"/>'),
   shield: stroke('<path d="M12 3.5 5 6v5.5c0 4.4 3 7.8 7 9 4-1.2 7-4.6 7-9V6z"/><path d="m9 12 2.2 2.2L15.5 10"/>'),
+  ghost: stroke('<path d="M6 20.2V11a6 6 0 0 1 12 0v9.2l-2-1.6-2 1.6-2-1.6-2 1.6-2-1.6z"/><path d="M10 10.5v1.2M14 10.5v1.2"/>'),
   plus: stroke('<path d="M12 5v14M5 12h14"/>'),
 };

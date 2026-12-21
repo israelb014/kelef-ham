@@ -1,0 +1,31 @@
+{
+ "version": 1,
+ "until": "",
+ "rolledAt": 0,
+ "total": 0,
+ "years": [],
+ "totals": {
+  "chance": {
+   "n": 0,
+   "checked": 0,
+   "pending": 0,
+   "spent": 0,
+   "won": 0,
+   "gross": 0,
+   "net": 0,
+   "expected": 0,
+   "returnPct": null
+  },
+  "lotto": {
+   "n": 0,
+   "checked": 0,
+   "pending": 0,
+   "spent": 0,
+   "won": 0,
+   "gross": 0,
+   "net": 0,
+   "expected": 0,
+   "returnPct": null
+  }
+ }
+}

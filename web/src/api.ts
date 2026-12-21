@@ -8,6 +8,7 @@ import type { TestResult } from '../../src/shared/stats';
 import type { LottoDraw, LottoNext } from '../../src/shared/lotto-parse';
 import type { LottoManifest, LottoYearFile } from '../../src/shared/lotto-archive';
 import type { LottoBias, LottoEv, LottoForm, LottoModel, LottoTicket } from '../../src/shared/lotto';
+import { EMPTY_SHADOW_MANIFEST, type Shadow, type ShadowManifest, type ShadowYearFile } from '../../src/shared/shadow';
 
 export const API = (import.meta.env.VITE_API as string | undefined) ?? 'https://kelef-ham.israelb014.workers.dev';
 export const ARCHIVE = 'https://israelb014.github.io/kelef-ham/archive/';
@@ -79,6 +80,18 @@ export const api = {
       call<{ draws: LottoDraw[] }>('/api/lotto/recent').then((r) => r.draws).catch(() => [] as LottoDraw[]),
     ]);
     return { manifest: m, files, recent };
+  },
+  /** Shadow tickets still in D1 (newest first) + the archive window the Worker knows about. */
+  shadowRecent: () => call<{ shadows: Shadow[]; archive: { until: string; rolledAt: number } }>('/api/shadow/recent'),
+  /** Static shadow archive (GitHub Pages). No manifest yet (404) = empty archive. */
+  shadowArchive: async () => {
+    const base = `${(import.meta.env.VITE_ARCHIVE as string | undefined) ?? ARCHIVE}shadow/`;
+    const r = await fetch(`${base}manifest.json`, { cache: 'no-cache' });
+    if (r.status === 404) return { manifest: EMPTY_SHADOW_MANIFEST, files: [] as ShadowYearFile[] };
+    if (!r.ok) throw new Error(`שגיאה ${r.status}`);
+    const m = (await r.json()) as ShadowManifest;
+    const files = await Promise.all(m.years.map(async (y) => (await (await fetch(`${base}${y.file}?n=${y.n}`)).json()) as ShadowYearFile));
+    return { manifest: m, files };
   },
   addLottoTicket: (ticket: LottoTicket, source: 'manual' | 'generator', note?: string) => call<{ ticket: { id: number; first_no: number; cost: number; ev: number } }>('/api/tickets', { method: 'POST', body: JSON.stringify({ lottery: 'lotto', ticket, source, note }) }, true),
   fairness: () => call<FairnessData | null>('/api/fairness'),

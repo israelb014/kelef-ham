@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { rollInto } from '../src/shared/archive';
 import { rollLottoInto } from '../src/shared/lotto-archive';
 import { ilParts } from '../src/shared/time';
+import { rollShadows } from '../src/shared/shadow';
 
 const API = process.env.KH_API ?? 'https://kelef-ham.israelb014.workers.dev';
 const DIR = 'archive';
@@ -35,6 +36,20 @@ if (lout.added) {
   writeFileSync(`${LDIR}/manifest.json`, JSON.stringify(lout.manifest, null, 1));
 }
 console.log(lout.added ? `lotto: rolled ${lout.added} draws; archive now ${lout.manifest.total} draws up to ${lout.manifest.lastDate}` : `lotto: nothing to roll before ${until}`);
-const added = out.added + lout.added;
+// Shadow tickets ("טופס צל"): the checked ones of finished months, archive/shadow/. rolledAt is taken before the read,
+// so the Worker deletes from D1 exactly what this run saw (checked_at <= rolledAt).
+const SDIR = `${DIR}/shadow`;
+const sm = JSON.parse(readFileSync(`${SDIR}/manifest.json`, 'utf8'));
+const sfiles = new Map(sm.years.map((y) => [y.year, JSON.parse(readFileSync(`${SDIR}/${y.file}`, 'utf8'))]));
+const rolledAt = Date.now();
+const sr = await fetch(`${API}/api/shadow/recent`);
+if (!sr.ok) throw new Error(`shadow recent: HTTP ${sr.status}`);
+const sout = rollShadows(sm, sfiles, (await sr.json()).shadows, until, rolledAt);
+if (sout.added) {
+  for (const f of sout.changed) writeFileSync(`${SDIR}/${f.year}.json`, JSON.stringify(f));
+  writeFileSync(`${SDIR}/manifest.json`, JSON.stringify(sout.manifest, null, 1));
+}
+console.log(sout.added ? `shadow: rolled ${sout.added} shadow tickets; archive now ${sout.manifest.total}` : `shadow: nothing to roll before ${until}`);
+const added = out.added + lout.added + sout.added;
 const last = [out.added ? out.manifest.lastDate : '', lout.added ? lout.manifest.lastDate : ''].filter(Boolean).sort().at(-1) ?? '';
 if (process.env.GITHUB_OUTPUT) writeFileSync(process.env.GITHUB_OUTPUT, `added=${added}\nlast=${last}\n`, { flag: 'a' });

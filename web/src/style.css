@@ -167,8 +167,9 @@ tr.best td { color: var(--flame); font-weight: 700; }
 
 /* bottom nav */
 nav.tabs { position: fixed; bottom: 0; inset-inline: 0; z-index: 10; background: rgba(23, 13, 10, .92); backdrop-filter: blur(14px); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
-nav.tabs .in { max-width: 600px; margin: 0 auto; display: grid; grid-template-columns: repeat(7, 1fr); height: var(--nav-h); }
-nav.tabs a { display: grid; justify-items: center; align-content: center; gap: 3px; color: var(--dust); text-decoration: none; font-size: 10.5px; font-weight: 600; }
+/* 8 tabs: equal widths, but never narrower than the label (so "סטטיסטיקה" fits at 360px) */
+nav.tabs .in { max-width: 600px; margin: 0 auto; display: flex; height: var(--nav-h); padding: 0 2px; }
+nav.tabs a { flex: 1 0 0; min-width: max-content; padding: 0 1px; display: grid; justify-items: center; align-content: center; gap: 3px; color: var(--dust); text-decoration: none; font-size: 10.5px; font-weight: 600; white-space: nowrap; }
 nav.tabs a svg { width: 22px; height: 22px; }
 nav.tabs a[aria-current='page'] { color: var(--flame); }
 
@@ -195,3 +196,19 @@ dialog::backdrop { background: rgba(0,0,0,.6); }
 .field input, form.row input { width: 100%; min-width: 0; }
 form.row > .field { min-width: 0; }
 main { overflow-x: clip; }
+
+/* shadow ticket */
+.sh-kpi { display: grid; gap: 8px; text-align: left; }
+.sh-kpi > div { display: grid; }
+.sh-kpi b { font-size: 20px; font-weight: 800; letter-spacing: -0.01em; line-height: 1.15; }
+.sh-since { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 6px; padding-inline-start: 14px; margin-bottom: 14px; }
+.sh-row .tag, .card.hot .tag { white-space: nowrap; flex: none; }
+.sh-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.sh-row { display: grid; gap: 6px; padding: 12px 0; border-top: 1px solid rgba(74, 44, 33, .6); }
+.sh-row:first-child { border-top: 0; }
+.sh-t { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.sh-nums { font-size: 14px; font-weight: 700; letter-spacing: .02em; word-spacing: .12em; }
+.sh-ghost { flex: none; width: 52px; height: 52px; border-radius: 16px; background: var(--raised); color: var(--flame); display: grid; place-items: center; }
+.sh-ghost svg { width: 30px; height: 30px; }
+.linkbtn { background: none; border: 0; padding: 0; color: var(--flame); text-decoration: underline; cursor: pointer; font-size: inherit; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

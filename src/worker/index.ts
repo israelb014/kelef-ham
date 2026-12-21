@@ -12,7 +12,9 @@ import type { LottoTicket } from '../shared/lotto';
 import { aggregate, decideBias, splitForBias, runTests, type BiasDecision } from '../shared/stats';
 import { budgetState, type MonthMoney } from '../shared/money';
 import { recommend, type Recommendation } from '../shared/strategy';
-import { ilParts, nextDraw, heSlot } from '../shared/time';
+import { ilParts, nextDraw, heSlot, slotsAfter } from '../shared/time';
+import { checkChance, ensureLottoShadow, existingIds, insertShadow, shadowSummary, pruneShadows, recentShadows, shadowPicksFor, getShadowManifest, LOCK_MARGIN_MS } from './shadow';
+import { shadowId } from '../shared/shadow';
 
 const PAIS_RESULTS = 'https://www.pais.co.il/chance/';
 const PAIS_HOME = 'https://www.pais.co.il/';
@@ -107,15 +109,16 @@ async function jobDraws(env: AppEnv, opts: { quiet?: boolean; strict?: boolean }
   }
   for (const [i, d] of fresh.entries()) {
     const results = await checkTickets(env, d);
-    if (!opts.quiet && i >= fresh.length - 3) await pushDraw(env, d, results);
+    const shadow = await checkChance(env, d);
+    if (!opts.quiet && i >= fresh.length - 3) await pushDraw(env, d, results, shadow);
   }
   return { added, source };
 }
 
-async function pushDraw(env: AppEnv, d: ParsedDraw, results: { ticket: number; net: number }[]) {
+async function pushDraw(env: AppEnv, d: ParsedDraw, results: { ticket: number; net: number }[], shadow: string | null) {
   const when = `${d.date.split('-').reverse().join('/')}${d.time ? ` ${d.time}` : ''}`;
   const t = results.length ? `נבדקו ${results.length} טפסים. ${results.filter((r) => r.net > 0).length ? 'יש זכייה!' : 'בלי זכייה.'}` : 'אין טפסים פעילים להגרלה הזאת.';
-  await push(env, 'draw', { title: `צ'אנס ${d.no} – ${drawText(d.cards)}`, message: `${when}\n${t}`, priority: 2 });
+  await push(env, 'draw', { title: `צ'אנס ${d.no} – ${drawText(d.cards)}`, message: `${when}\n${t}${shadow ? `\n${shadow}` : ''}`, priority: 2 });
 }
 
 interface TicketRow { id: number; created_at: string; month: string; game: GameId; picks: string; stake: number; draws: number; first_no: number; cost: number; ev: number; source: string; note: string | null }
@@ -190,6 +193,10 @@ async function todaysRec(env: AppEnv, opts: { create: boolean }): Promise<{ rec:
   const bias = await getMeta<BiasDecision | null>(env, 'bias', null);
   const rec = recommend({ profile: settings.profile, month: money, budget: settings.budget, todayDay: now.d, biasCards: bias?.active ? bias.biasedCards : null, promoFactor: await activePromoFactor(env) });
   if (!rec) return { rec: null, reason: 'אין טופס שנכנס בתקציב של היום.' };
+  // same game and stake as the shadow of that draw → the same cards, so buying it marks the shadow "שיחקתי בו"
+  const last = await lastKnown(env);
+  const sh = await shadowPicksFor(env, 'chance', nextDraw({ no: last.no, date: last.date, time: last.time }).no, { game: rec.game, picks: rec.picks, stake: rec.stake, draws: 1 });
+  if (sh && !rec.biased) rec.picks = (sh as TicketSpec).picks;
   const full = { ...rec, date: now.date };
   await setMeta(env, key, full);
   return { rec: full };
@@ -206,6 +213,33 @@ async function createTicket(env: AppEnv, spec: TicketSpec, source: string, note:
   const r = await env.DB.prepare('INSERT INTO tickets (created_at, month, game, picks, stake, draws, first_no, cost, ev, source, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id')
     .bind(new Date().toISOString(), now.month, spec.game, JSON.stringify(spec.picks), spec.stake, spec.draws, nd.no, cost, ev, source, note).first<{ id: number }>();
   return { id: r!.id, first_no: nd.no, first_at: nd.at, cost, ev };
+}
+
+// ---------------- shadow tickets ----------------
+/** Every upcoming Chance draw whose sale closes within 36 hours gets its shadow now (only the missing ones are written).
+ *  The engine's ticket for a fresh month at the default budget: it does not depend on the real budget, and the
+ *  static archive (public) shows nothing personal. Then the next Lotto draw. */
+async function ensureShadows(env: AppEnv, now = Date.now()) {
+  const last = await lastKnown(env);
+  const nd = nextDraw({ no: last.no, date: last.date, time: last.time }, now);
+  const slots = slotsAfter(now, 24).map((sl, i) => ({ ...sl, no: nd.no + i })).filter((sl) => sl.at > now + LOCK_MARGIN_MS && sl.at <= now + 36 * 3600e3);
+  const have = await existingIds(env, slots.map((sl) => shadowId('chance', sl.no)));
+  const missing = slots.filter((sl) => !have.has(shadowId('chance', sl.no)));
+  const settings = await getSettings(env);
+  const made: number[] = [];
+  if (missing.length) {
+    const bias = await getMeta<BiasDecision | null>(env, 'bias', null);
+    const promo = await activePromoFactor(env);
+    for (const sl of missing) {
+      const fresh: MonthMoney = { month: sl.date.slice(0, 7), spent: 0, won: 0, expected: 0 };
+      const rec = recommend({ profile: settings.profile, month: fresh, budget: DEFAULT_BUDGET, todayDay: 1, biasCards: bias?.active ? bias.biasedCards : null, promoFactor: promo });
+      if (!rec) continue;
+      const spec: TicketSpec = { game: rec.game, picks: rec.picks, stake: rec.stake, draws: 1 };
+      if (await insertShadow(env, { lottery: 'chance', drawNo: sl.no, drawDate: sl.date, drawTime: sl.hm, closesAt: sl.at, spec, cost: rec.cost, ev: rec.evPerShekel }, now)) made.push(sl.no);
+    }
+  }
+  const l = await ensureLottoShadow(env, settings.profile, now);
+  return { chance: made, lotto: l.lotto };
 }
 
 // ---------------- jobs ----------------
@@ -267,7 +301,8 @@ async function jobSummary(env: AppEnv, force = false) {
   const ch = per('chance'), lo = per('lotto');
   const res = { n: ch.n + lo.n, wins: ch.wins + lo.wins, won: ch.won + lo.won };
   const spentToday = ch.spent + lo.spent;
-  if (!force && !res.n && !spentToday) return { skipped: 'no active tickets today' };
+  const shadow = await shadowSummary(env);
+  if (!force && !res.n && !spentToday && !shadow.today.checked) return { skipped: 'no active tickets today' };
   const settings = await getSettings(env);
   const b = budgetState(await monthMoney(env, now.month), settings.budget);
   const net = res.won - spentToday;
@@ -278,6 +313,7 @@ async function jobSummary(env: AppEnv, force = false) {
       ...[["צ'אנס", ch], ['לוטו', lo]].filter(([, g]) => (g as typeof ch).n || (g as typeof ch).spent).map(([he, g]) => { const x = g as typeof ch; return `${he}: ${x.n} נבדקו, ${x.wins} זכו · הוצאה ${fmtMoney(x.spent)} · זכיות ${fmtMoney(x.won)}`; }),
       `נטו היום: ${net >= 0 ? '+' : '−'}${fmtMoney(Math.abs(net))} (הוצאה ${fmtMoney(spentToday)}, זכיות ${fmtMoney(res.won)})`,
       `תקציב החודש: נשארו ${fmtMoney(b.remaining)} מתוך ${fmtMoney(settings.budget)}${b.locked ? ` · נעול ${fmtMoney(b.locked)}` : ''}`,
+      shadow.line,
     ].join('\n'),
     priority: 3,
   });
@@ -408,6 +444,8 @@ async function scheduled(cron: string, env: AppEnv) {
   }
   if (schema.state === 'created') { try { await env.DB.load(); } catch { /* counter starts next run */ } }
   await finishMigration(env);
+  // every run, every hour: the shadows of the coming draws exist before their sales close (writes only the missing)
+  await tracked(env, 'shadow', () => ensureShadows(env));
   if (cron === '10 * * * *') {
     if (now.hh < 9 || now.hh > 23) return;
     await tracked(env, 'draws', () => jobDraws(env));
@@ -416,7 +454,7 @@ async function scheduled(cron: string, env: AppEnv) {
     if (now.hh === 9) {
       await tracked(env, 'promos', () => jobPromos(env));
       await tracked(env, 'fairness', () => computeBias(env));
-      await tracked(env, 'prune', async () => ({ chance: await pruneRolled(env), lotto: await pruneLotto(env) }));
+      await tracked(env, 'prune', async () => ({ chance: await pruneRolled(env), lotto: await pruneLotto(env), shadow: await pruneShadows(env) }));
       if (env.DB.nonEssentialAllowed) {
         await env.DB.prepare('DELETE FROM buy_tokens WHERE expires_at < ?').bind(Date.now() - 7 * 864e5).run();
         await env.DB.prepare("DELETE FROM push_log WHERE at < datetime('now', '-60 days')").run();
@@ -478,9 +516,14 @@ async function handle(req: Request, env: AppEnv, ctx: ExecutionContext): Promise
   if (path === '/api/lotto/public' && req.method === 'GET') return json(await lottoPublic(env), 200, { 'cache-control': 'public, max-age=30' });
   // Lotto draws newer than the static archive (D1). The apps merge them with archive/lotto/*.json.
   if (path === '/api/lotto/recent' && req.method === 'GET') return json({ draws: await recentLotto(env) }, 200, { 'cache-control': 'public, max-age=60' });
+  // shadow tickets newer than the static archive (archive/shadow/). Public: the engine's tickets, nothing personal.
+  if (path === '/api/shadow/recent' && req.method === 'GET') {
+    const m = await getShadowManifest(env);
+    return json({ shadows: await recentShadows(env), archive: { until: m.until, rolledAt: m.rolledAt } }, 200, { 'cache-control': 'public, max-age=60' });
+  }
   if (path === '/api/fairness' && req.method === 'GET') return json(await getMeta(env, 'bias', null));
   if (path === '/api/health') {
-    const keys = ['draws', 'lotto', 'promos', 'fairness', 'prune', 'rules', 'lotto-rules', 'morning', 'summary'];
+    const keys = ['draws', 'lotto', 'promos', 'fairness', 'prune', 'rules', 'lotto-rules', 'morning', 'summary', 'shadow'];
     const out: Record<string, unknown> = {};
     for (const k of keys) out[k] = await getMeta(env, `health:${k}`, null);
     return json(out);
@@ -572,8 +615,9 @@ async function handle(req: Request, env: AppEnv, ctx: ExecutionContext): Promise
     const jobs: Record<string, () => Promise<unknown>> = {
       draws: () => jobDraws(env), morning: () => jobMorning(env, force), summary: () => jobSummary(env, force),
       promos: () => jobPromos(env), fairness: () => computeBias(env).then((d) => ({ active: d.active, biasedCards: d.biasedCards, n: d.discoveryN + d.validationN })), rules: () => jobRules(env, force),
-      prune: async () => ({ chance: await pruneRolled(env), lotto: await pruneLotto(env) }),
+      prune: async () => ({ chance: await pruneRolled(env), lotto: await pruneLotto(env), shadow: await pruneShadows(env) }),
       lotto: async () => jobLotto(env, { alertJackpot: (await getSettings(env)).lottoAlert ?? null }), 'lotto-rules': () => jobLottoRules(env, force),
+      shadow: () => ensureShadows(env),
     };
     if (!job || !jobs[job]) return err('unknown job');
     try { return json({ ok: true, result: await tracked(env, job, jobs[job]) }); } catch (e) { return err(String(e), 500); }

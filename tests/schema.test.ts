@@ -59,3 +59,21 @@ describe('upgrade from schema v1 (v1.0.0) to v2 (Lotto)', () => {
     expect(ALTER_TICKETS_LOTTERY).toMatch(/^ALTER TABLE tickets ADD COLUMN/);
   });
 });
+
+describe('upgrade from schema v2 (v1.1.0) to v3 (טופס צל)', () => {
+  it('adds only the shadow table and its lock trigger; tickets, Lotto draws and the finished migrations stay', async () => {
+    const { d1, db } = sqliteD1();
+    for (const st of [...SCHEMA_STATEMENTS, ...SCHEMA_V2_STATEMENTS, ALTER_TICKETS_LOTTERY]) db.exec(st);
+    db.exec("INSERT INTO meta (k, v) VALUES ('schema', '2'), ('migration', '{\"state\":\"done\"}'), ('lotto_migration', '{\"state\":\"done\"}')");
+    db.exec("INSERT INTO tickets (created_at, month, game, picks, stake, draws, first_no, cost, ev, source, lottery) VALUES ('2026-12-22T07:00:00Z', '2026-12', 'lotto', '{}', 3, 1, 3997, 6, 0.5, 'push', 'lotto')");
+    db.exec("INSERT INTO lotto_draws (no, date, nums, strong, source) VALUES (3996, '2026-12-19', '9.15.25.26.28.35', 1, 'pais')");
+    expect((await ensureSchema(new Db(d1), true)).state).toBe('created');
+    expect(db.prepare("SELECT name FROM sqlite_master WHERE name IN ('shadow', 'shadow_lock') ORDER BY name").all().map((r) => r.name)).toEqual(['shadow', 'shadow_lock']);
+    expect(db.prepare('SELECT lottery, cost FROM tickets').all()).toEqual([{ lottery: 'lotto', cost: 6 }]);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM lotto_draws').get()!.n).toBe(1);
+    for (const k of ['migration', 'lotto_migration']) expect(JSON.parse(String(db.prepare('SELECT v FROM meta WHERE k = ?').get(k)!.v)).state).toBe('done');
+    expect(Number(db.prepare("SELECT v FROM meta WHERE k = 'schema'").get()!.v)).toBe(3);
+    // no hidden index for the new table either
+    expect(db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'index' AND sql IS NULL").get()!.n).toBe(0);
+  });
+});

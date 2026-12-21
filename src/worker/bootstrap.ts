@@ -3,7 +3,7 @@
 // meta flags "schema" (version) and "migration" / "lotto_migration" (pending until the missing draws are filled in).
 // Upgrades use only CREATE TABLE IF NOT EXISTS and ALTER TABLE ADD COLUMN: tickets, money and settings are kept.
 import type { Db } from './db';
-import { SCHEMA_STATEMENTS, SCHEMA_V2_STATEMENTS, ALTER_TICKETS_LOTTERY, SCHEMA_VERSION } from './schema';
+import { SCHEMA_STATEMENTS, SCHEMA_V2_STATEMENTS, SCHEMA_V3_STATEMENTS, ALTER_TICKETS_LOTTERY, SCHEMA_VERSION } from './schema';
 
 export type SchemaState = { state: 'ready' } | { state: 'created' } | { state: 'missing' } | { state: 'failed'; error: string };
 
@@ -30,6 +30,7 @@ export async function ensureSchema(db: Db, create: boolean): Promise<SchemaState
     await db.batch([
       ...SCHEMA_STATEMENTS.map((s) => db.prepare(s)),
       ...SCHEMA_V2_STATEMENTS.map((s) => db.prepare(s)),
+      ...SCHEMA_V3_STATEMENTS.map((s) => db.prepare(s)),
       ...(needAlter ? [db.prepare(ALTER_TICKETS_LOTTERY)] : []),
       ...(version < 1 ? [pending('migration')] : []),
       pending('lotto_migration'),

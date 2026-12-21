@@ -61,6 +61,8 @@ function lottoRows(entries: WriteLog[]): number {
   }
   return n;
 }
+/** Rows written for shadow tickets (the table and its health key). */
+const shadowRows = (entries: WriteLog[]) => entries.filter((e) => /\bshadow\b/.test(e.sql) && !/INTO meta/.test(e.sql)).reduce((s, e) => s + e.rows, 0);
 const total = (entries: WriteLog[]) => entries.reduce((s, e) => s + e.rows, 0);
 
 beforeAll(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.stubGlobal('fetch', fakeFetch); });
@@ -109,9 +111,33 @@ describe('a Lotto draw day on the real Worker', () => {
     const win = pushes.find((p) => p.title === '🎉 קלף חם – זכית בלוטו!');
     if (win) expect(win.message).toMatch(/נטו אחרי מס/);
 
+    // shadow tickets: the Lotto draw's shadow was locked on Monday night, checked on Wednesday, and its line is in the push
+    const lshadow = d1.prepare("SELECT * FROM shadow WHERE id = 'l:3997'");
+    const ls = (await lshadow.first()) as { created_at: number; closes_at: number; checked_at: number | null; spec: string; cost: number } | null;
+    expect(ls, 'Lotto shadow 3997').toBeTruthy();
+    expect(ls!.created_at).toBeLessThan(ls!.closes_at);
+    expect(ls!.created_at).toBe(Date.UTC(2026, 11, 21, 21, 10));
+    expect(ls!.checked_at).not.toBeNull();
+    expect(drawPush!.message).toMatch(/\nטופס הצל: (.+ – לא זכה \(−\d+ ₪\)|זכה .+ ₪ \([+−].+ ₪ נטו\))$/);
+    // the morning form reused the shadow's numbers, so the bought Lotto ticket is the shadow ("שיחקתי בו")
+    const bought = (await d1.prepare("SELECT picks FROM tickets WHERE lottery = 'lotto'").first()) as { picks: string };
+    expect(JSON.parse(bought.picks).tables).toEqual(JSON.parse(ls!.spec).tables);
+    expect(pushes.some((p) => p.title.startsWith('👻'))).toBe(false); // a big shadow win only when not played
+    // Chance: every draw of Tuesday had its shadow before its sale closed
+    const cs = (await d1.prepare("SELECT draw_date, draw_time, closes_at, created_at FROM shadow WHERE lottery = 'chance' AND draw_date = '2026-12-22' ORDER BY closes_at").all()).results as { draw_time: string; closes_at: number; created_at: number }[];
+    expect(cs.map((r) => r.draw_time)).toEqual(['09:00', '11:00', '13:00', '15:00', '17:00', '19:00', '21:00']);
+    for (const r of cs) expect(r.created_at).toBeLessThan(r.closes_at);
+    expect(await d1.prepare("SELECT COUNT(*) AS n FROM shadow WHERE lottery = 'lotto'").first()).toEqual({ n: 2 }); // 3997 + 3998
+    const summary = pushes.filter((p) => p.title === 'קלף חם – סיכום היום').at(-1);
+    expect(summary?.message).toMatch(/\nטופס הצל היום: \d+ טפסים, נטו [+−].+ ₪\. מצטבר: [+−].+ ₪$/);
+    const sTue = shadowRows(tuesday), sWed = shadowRows(wednesday);
+    expect(sTue).toBeGreaterThanOrEqual(7);
+    expect(sTue).toBeLessThanOrEqual(15);
+    expect(sWed).toBeLessThanOrEqual(15);
+
     const tue = lottoRows(tuesday), wed = lottoRows(wednesday);
     mkdirSync('.tmp', { recursive: true });
-    writeFileSync(".tmp/day-writes.txt", `D1 rows written – Tuesday: total ${total(tuesday)}, Lotto ${tue} · Wednesday: total ${total(wednesday)}, Lotto ${wed}\n${pushes.map((p) => p.title).join("\n")}\n`);
+    writeFileSync(".tmp/day-writes.txt", `D1 rows written – Tuesday: total ${total(tuesday)}, Lotto ${tue} · Wednesday: total ${total(wednesday)}, Lotto ${wed} · shadow rows: Tuesday ${sTue}, Wednesday ${sWed}\n${pushes.map((p) => p.title).join("\n")}\n`);
     expect(tue).toBeLessThan(20);
     expect(wed).toBeLessThan(20);
     expect(total(tuesday)).toBeLessThan(200);

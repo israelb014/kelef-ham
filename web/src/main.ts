@@ -8,6 +8,7 @@ import { budgetState } from '../../src/shared/money';
 import { heSlot } from '../../src/shared/time';
 import { api, getCode, setCode, type MeData, type PublicData, type FairnessData, type TicketRow } from './api';
 import { L, initLotto, loadLottoPublic, loadLottoArchive, needsArchive, lHome, lEngine, lStats, lGen, lTickets, lSim, byGameCard, alertCard, isLottoTicket, lottoClick, lottoSubmit } from './lotto';
+import { initShadow, scrShadow, shadowClick } from './shadow';
 import { esc, money, pct, signed, odds, dmy, deal, miniPicks, miniDraw, ring, toast, tag, barChart, lineChart, wireCharts, ICONS, suitIcon, isRed } from './ui';
 
 const VERSION = __APP_VERSION__;
@@ -27,11 +28,12 @@ const S: {
 };
 const profile = (): Profile => S.me?.settings.profile ?? S.localProfile;
 
-const ROUTES = ['home', 'engine', 'stats', 'gen', 'tickets', 'money', 'sim'] as const;
+const ROUTES = ['home', 'engine', 'stats', 'gen', 'tickets', 'money', 'sim', 'shadow'] as const;
 type Route = (typeof ROUTES)[number];
 const NAV: Record<Route, { he: string; icon: string }> = {
   home: { he: 'בית', icon: ICONS.home }, engine: { he: 'מנוע', icon: ICONS.engine }, stats: { he: 'סטטיסטיקה', icon: ICONS.stats },
   gen: { he: 'מחולל', icon: ICONS.generator }, tickets: { he: 'הטפסים', icon: ICONS.tickets }, money: { he: 'כסף', icon: ICONS.money }, sim: { he: 'סימולטור', icon: ICONS.sim },
+  shadow: { he: 'טופס צל', icon: ICONS.ghost },
 };
 type Game = 'chance' | 'lotto';
 const GAME_KEY = 'kh-game';
@@ -326,8 +328,8 @@ function scrSim(): string {
     ${body}`;
 }
 
-const SCREENS: Record<Route, () => string> = { home: scrHome, engine: scrEngine, stats: scrStats, gen: scrGen, tickets: scrTickets, money: scrMoney, sim: scrSim };
-const LOTTO_SCREENS: Record<Route, () => string> = { home: lHome, engine: lEngine, stats: lStats, gen: lGen, tickets: lTickets, money: scrMoney, sim: lSim };
+const SCREENS: Record<Route, () => string> = { home: scrHome, engine: scrEngine, stats: scrStats, gen: scrGen, tickets: scrTickets, money: scrMoney, sim: scrSim, shadow: scrShadow };
+const LOTTO_SCREENS: Record<Route, () => string> = { home: lHome, engine: lEngine, stats: lStats, gen: lGen, tickets: lTickets, money: scrMoney, sim: lSim, shadow: scrShadow };
 
 function render() {
   const r = route();
@@ -338,6 +340,7 @@ function render() {
   if (game === 'lotto' && !L.pub && !L.pubError && !lottoPubP) lottoPubP = loadLottoPublic().then(() => { lottoPubP = null; if (game === 'lotto') render(); });
 }
 let lottoPubP: Promise<void> | null = null;
+initShadow({ me: () => S.me, game: () => game, render: () => render(), loading });
 initLotto({ me: () => S.me, meError: () => S.meError, render: () => render(), loadMe, codeDialog: () => codeDialog(), loading, needCode });
 
 // ---------------- actions ----------------
@@ -398,7 +401,7 @@ app.addEventListener('click', async (e) => {
     case 't-del':
       if (confirm(`למחוק את טופס #${v}?`)) { await api.delTicket(Number(v)).catch((er) => toast(er.message)); await loadMe(); render(); }
       break;
-    default: await lottoClick(act, v);
+    default: if (!shadowClick(act)) await lottoClick(act, v);
   }
 });
 

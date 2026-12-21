@@ -2,7 +2,7 @@
 // write runs every statement (all idempotent) and stores meta "schema" = SCHEMA_VERSION.
 // Writes cost free-plan quota, so there is no migrations table and no secondary index a query doesn't use.
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const SCHEMA_SQL = `
 -- Only draws newer than the static archive on GitHub Pages (normally less than a month; the monthly roll moves them out).
@@ -95,6 +95,23 @@ CREATE TABLE IF NOT EXISTS lotto_draws (
   added_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 `;
+/** Version 3 (v1.2.0, "טופס צל"): one row per shadow ticket. Created once before the sale closes; the check updates
+ *  the same row. WITHOUT ROWID + no secondary index: an insert or the check costs exactly 1 row written. */
+export const SCHEMA_V3_TABLE = `CREATE TABLE IF NOT EXISTS shadow (
+  id TEXT PRIMARY KEY, lottery TEXT NOT NULL, draw_no INTEGER NOT NULL, draw_date TEXT NOT NULL, draw_time TEXT,
+  closes_at INTEGER NOT NULL, created_at INTEGER NOT NULL, spec TEXT NOT NULL, cost REAL NOT NULL, ev REAL NOT NULL,
+  checked_at INTEGER, hits INTEGER, gross REAL, net REAL,
+  CHECK (created_at < closes_at)
+) WITHOUT ROWID`.replace(/\s+/g, ' ');
+/** The lock, in the database itself: the ticket (and when it was made / when sales closed) can never change,
+ *  and a checked result is final. Only the first check may write the result (and the real draw date). */
+export const SCHEMA_V3_TRIGGER = `CREATE TRIGGER IF NOT EXISTS shadow_lock BEFORE UPDATE ON shadow
+  WHEN NEW.id IS NOT OLD.id OR NEW.lottery IS NOT OLD.lottery OR NEW.draw_no IS NOT OLD.draw_no OR NEW.spec IS NOT OLD.spec
+    OR NEW.cost IS NOT OLD.cost OR NEW.ev IS NOT OLD.ev OR NEW.closes_at IS NOT OLD.closes_at OR NEW.created_at IS NOT OLD.created_at
+    OR OLD.checked_at IS NOT NULL
+  BEGIN SELECT RAISE(ABORT, 'shadow ticket is locked'); END`.replace(/\s+/g, ' ');
+export const SCHEMA_V3_STATEMENTS = [SCHEMA_V3_TABLE, SCHEMA_V3_TRIGGER];
+
 /** Added only when the column is missing (ALTER TABLE has no IF NOT EXISTS). */
 export const ALTER_TICKETS_LOTTERY = "ALTER TABLE tickets ADD COLUMN lottery TEXT NOT NULL DEFAULT 'chance'";
 
