@@ -253,7 +253,7 @@ async function jobMorning(env: Env, force = false) {
     priority: 3,
     actions: [{ action: 'http', label: 'קניתי ✓', url: `${env.PUBLIC_URL}/api/buy/${token}`, method: 'POST', clear: true }],
   });
-  if (ok) await setMeta(env, 'morning_sent', now.date);
+  if (ok && !force) await setMeta(env, 'morning_sent', now.date); // a forced (test) push does not replace the real one
   return { sent: ok, token: force ? token : undefined };
 }
 
