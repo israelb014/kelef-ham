@@ -1,0 +1,30 @@
+{
+  "name": "kelef-ham",
+  "productName": "Kelef Ham",
+  "version": "1.0.0",
+  "description": "קלף חם – כלי אישי לצ'אנס",
+  "main": "main.cjs",
+  "author": { "name": "ib-fix", "email": "ib@ib-fix.com" },
+  "homepage": "https://github.com/israelb014/kelef-ham",
+  "license": "MIT",
+  "scripts": { "start": "electron ." },
+  "dependencies": { "electron-updater": "^6.8.11" },
+  "devDependencies": { "electron": "^45.4.1", "electron-builder": "^26.18.0" },
+  "build": {
+    "appId": "com.ibfix.kelefham",
+    "productName": "Kelef Ham",
+    "executableName": "kelef-ham",
+    "copyright": "© ib-fix",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": ["main.cjs", "lib.cjs", "site.json", "offline.html", "build/icon.png"],
+    "publish": [{ "provider": "github", "owner": "israelb014", "repo": "kelef-ham", "releaseType": "release" }],
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }], "icon": "build/icon.png", "artifactName": "kelef-ham-setup.${ext}" },
+    "nsis": { "oneClick": true, "perMachine": false, "shortcutName": "קלף חם", "uninstallDisplayName": "קלף חם", "createDesktopShortcut": true, "createStartMenuShortcut": true },
+    "linux": {
+      "target": ["deb", "AppImage"], "icon": "build/icons", "category": "Utility", "synopsis": "כלי אישי לצ'אנס",
+      "desktop": { "entry": { "Name": "קלף חם", "Comment": "Chance expected value and tracking", "StartupWMClass": "kelef-ham" } }
+    },
+    "deb": { "artifactName": "kelef-ham.${ext}", "packageName": "kelef-ham", "maintainer": "ib-fix <ib@ib-fix.com>" },
+    "appImage": { "artifactName": "kelef-ham.${ext}" }
+  }
+}

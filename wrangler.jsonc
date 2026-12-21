@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kelef-ham",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2025-12-01",
+  "observability": { "enabled": true },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "kelef-ham", "database_id": "d2740a0a-e34f-4fd9-ae90-438b3e6d99cd", "migrations_dir": "migrations" }
+  ],
+  // UTC crons; the Worker checks the Israel hour itself (DST-safe):
+  //  :10 every hour → new draws (09:10–23:10 Israel), daily promo scan + fairness at 09:10, weekly rules check Sunday 10:10
+  //  :30 every hour → morning push 09:30, daily summary 21:30
+  "triggers": { "crons": ["10 * * * *", "30 * * * *"] },
+  "vars": {
+    "NTFY_TOPIC": "ib-claude-x7k3m9",
+    "PUBLIC_URL": "https://kelef-ham.israelb014.workers.dev",
+    "WEB_URL": "https://kelef-ham.pages.dev"
+  }
+}

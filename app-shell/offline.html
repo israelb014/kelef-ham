@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>קלף חם</title>
+<style>
+  html, body { margin: 0; height: 100%; }
+  body { font-family: system-ui, "Noto Sans Hebrew", Arial, sans-serif; background: radial-gradient(120% 70% at 50% -10%, rgba(255,90,31,.32), transparent 60%), #170d0a; color: #f7e9de; display: grid; place-items: center; padding: 24px; }
+  main { width: min(420px, 100%); text-align: center; }
+  h1 { font-size: 32px; font-weight: 900; margin: 14px 0 8px; }
+  p { color: #b59a8b; font-size: 18px; margin: 0 0 22px; }
+  button { font: inherit; font-size: 19px; font-weight: 800; width: 100%; min-height: 56px; border: 0; border-radius: 16px; background: linear-gradient(135deg, #ff5a1f, #ff7d33); color: #fff; cursor: pointer; }
+</style></head>
+<body><main>
+  <svg width="72" height="72" viewBox="0 0 512 512" aria-hidden="true"><rect x="118" y="112" width="190" height="270" rx="26" fill="#fff6ec" transform="rotate(-11 213 247)"/><rect x="204" y="120" width="190" height="270" rx="26" fill="#ff5a1f" transform="rotate(9 299 255)"/></svg>
+  <h1>אין חיבור לרשת</h1>
+  <p>קלף חם צריך אינטרנט כדי להביא את ההגרלות. בדקו את החיבור ונסו שוב.</p>
+  <button id="retry" type="button">ניסיון נוסף</button>
+</main>
+<script>document.getElementById('retry').onclick = function () { location.href = 'https://kelef-ham.pages.dev/'; };</script>
+</body></html>

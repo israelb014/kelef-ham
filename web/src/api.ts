@@ -1,0 +1,52 @@
+import type { Chunk } from '../../src/shared/archive';
+import type { EvRow, Picks, Profile, TicketSpec } from '../../src/shared/ev';
+import type { BudgetState, MonthMoney } from '../../src/shared/money';
+import type { Recommendation } from '../../src/shared/strategy';
+import type { GameId } from '../../src/shared/rules';
+import type { TestResult } from '../../src/shared/stats';
+
+export const API = (import.meta.env.VITE_API as string | undefined) ?? 'https://kelef-ham.israelb014.workers.dev';
+const CODE_KEY = 'kh-code';
+export const getCode = () => localStorage.getItem(CODE_KEY) ?? '';
+export const setCode = (c: string) => (c ? localStorage.setItem(CODE_KEY, c) : localStorage.removeItem(CODE_KEY));
+
+export interface DrawLite { no: number; date: string; time: string | null; cards: number[] }
+export interface PublicData {
+  draws: DrawLite[]; total: number; firstDate: string | null;
+  next: { no: number; date: string; hm: string; at: number } | null;
+  promos: { id: string; text: string; factor: number; url: string; first_seen: string }[]; promoFactor: number;
+  bias: { active: boolean; biasedCards: (number | null)[]; checkedAt: string; discoveryN: number; validationN: number } | null;
+  rules: { changed: boolean; checkedAt: string; prizeDiff: string[] } | null;
+  health: { streak: number; lastOk?: string; lastError?: string } | null;
+  bestByProfile: Record<Profile, EvRow | null>;
+}
+export interface TicketRow { id: number; created_at: string; month: string; game: GameId; picks: Picks; stake: number; draws: number; first_no: number; cost: number; ev: number; source: string; note: string | null }
+export interface ResultRow { ticket_id: number; draw_no: number; draw_date: string; hits: number; gross: number; net: number }
+export interface MeData {
+  settings: { budget: number; profile: Profile };
+  months: MonthMoney[]; budget: BudgetState;
+  rec: (Recommendation & { date: string }) | null; recReason?: string;
+  tickets: TicketRow[]; results: ResultRow[]; lastNo: number;
+}
+export interface FairnessData { active: boolean; biasedCards: (number | null)[]; reasons: string[]; discovery: TestResult[]; validation: TestResult[]; full: TestResult[]; checkedAt: string; n: number; discoveryN: number; validationN: number }
+
+async function call<T>(path: string, init: RequestInit = {}, auth = false): Promise<T> {
+  const headers: Record<string, string> = { ...(init.headers as Record<string, string>) };
+  if (auth) headers['x-kh-code'] = getCode();
+  if (init.body) headers['content-type'] = 'application/json';
+  const r = await fetch(API + path, { ...init, headers });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error((data as { error?: string }).error ?? `שגיאה ${r.status}`), { status: r.status });
+  return data as T;
+}
+
+export const api = {
+  public: () => call<PublicData>('/api/public'),
+  archive: () => call<{ chunks: Chunk[]; lastSeq: number }>('/api/archive'),
+  fairness: () => call<FairnessData | null>('/api/fairness'),
+  auth: (code: string) => fetch(API + '/api/auth', { method: 'POST', headers: { 'x-kh-code': code } }).then((r) => r.ok),
+  me: () => call<MeData>('/api/me', {}, true),
+  settings: (s: Partial<MeData['settings']>) => call('/api/settings', { method: 'POST', body: JSON.stringify(s) }, true),
+  addTicket: (t: TicketSpec & { source: string; note?: string }) => call<{ ticket: { id: number; first_no: number } }>('/api/tickets', { method: 'POST', body: JSON.stringify(t) }, true),
+  delTicket: (id: number) => call(`/api/tickets/${id}`, { method: 'DELETE' }, true),
+};

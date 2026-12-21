@@ -1,0 +1,38 @@
+{
+  "name": "kelef-ham",
+  "version": "1.0.0",
+  "private": true,
+  "description": "קלף חם – כלי אישי לצ'אנס: החזר צפוי, בדיקת הוגנות, המלצה יומית ומעקב כסף",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.worker.json",
+    "test": "vitest run",
+    "worker:dev": "wrangler dev",
+    "deploy:worker": "wrangler d1 migrations apply kelef-ham --remote && wrangler deploy",
+    "deploy:web": "vite build && wrangler pages deploy web/dist --project-name kelef-ham --branch main --commit-dirty=true",
+    "backfill": "node scripts/backfill.mjs"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/cli": "^8.6.3",
+    "@cloudflare/workers-types": "^4.20251201.0",
+    "@types/node": "^24.19.5",
+    "playwright": "^1.65.1",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.0",
+    "vitest": "^4.0.0",
+    "wrangler": "^4.50.0"
+  },
+  "dependencies": {
+    "@capacitor/core": "^8.6.3",
+    "@fontsource-variable/rubik": "^5.3.1"
+  },
+  "allowScripts": {
+    "workerd@1.20261216.1": true,
+    "esbuild@0.28.2": true,
+    "sharp@0.35.5": true
+  }
+}

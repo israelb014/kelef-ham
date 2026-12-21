@@ -1,0 +1,7 @@
+{
+  "appId": "com.ibfix.kelefham",
+  "appName": "קלף חם",
+  "webDir": "app-shell",
+  "server": { "url": "https://kelef-ham.pages.dev/", "errorPath": "offline.html", "androidScheme": "https" },
+  "android": { "backgroundColor": "#170d0a", "allowMixedContent": false, "appendUserAgent": "KelefHamApp/1.0.0" }
+}
