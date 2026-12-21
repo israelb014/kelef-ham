@@ -47,27 +47,28 @@ export { ICONS, suitIcon, isRed };
 
 // ---------- charts (hand-written SVG) ----------
 /** Vertical bars for one suit: 8 cards, with the expected value as a dashed line. Hover shows the value. */
-export function barChart(values: number[], expected: number, labels: string[], opts: { h?: number; fmt?: (v: number) => string } = {}): string {
-  const W = 320, H = opts.h ?? 120, pad = 18, top = 8;
+export function barChart(values: number[], expected: number, labels: string[], opts: { h?: number; fmt?: (v: number) => string; gap?: number; showLabel?: (i: number) => boolean; aria?: string } = {}): string {
+  const W = 320, H = opts.h ?? 120, pad = 18, top = 8, gap = opts.gap ?? 3;
   const max = Math.max(expected * 1.25, ...values) || 1;
   const bw = (W - 8) / values.length;
   const y = (v: number) => top + (H - pad - top) * (1 - v / max);
   const fmt = opts.fmt ?? ((v: number) => String(v));
   const bars = values.map((v, i) => {
-    const x = 4 + i * bw + 3, w = bw - 6, yy = y(v), base = H - pad;
+    const x = 4 + i * bw + gap, w = bw - 2 * gap, yy = y(v), base = H - pad;
     const hgt = Math.max(0, base - yy);
     // rounded top, square base
     const rr = Math.min(4, w / 2, hgt);
     const d = `M${x},${base} V${yy + rr} Q${x},${yy} ${x + rr},${yy} H${x + w - rr} Q${x + w},${yy} ${x + w},${yy + rr} V${base} Z`;
-    return `<g class="hov" data-tip="${esc(labels[i])}: ${esc(fmt(v))}"><rect x="${4 + i * bw}" y="0" width="${bw}" height="${H}" fill="transparent"/><path d="${d}" fill="${v >= expected ? '#ff7a3d' : '#8a5a48'}"/><text x="${x + w / 2}" y="${H - 4}" text-anchor="middle">${esc(labels[i])}</text></g>`;
+    return `<g class="hov" data-tip="${esc(labels[i])}: ${esc(fmt(v))}"><rect x="${4 + i * bw}" y="0" width="${bw}" height="${H}" fill="transparent"/><path d="${d}" fill="${v >= expected ? '#ff7a3d' : '#8a5a48'}"/>${!opts.showLabel || opts.showLabel(i) ? `<text x="${x + w / 2}" y="${H - 4}" text-anchor="middle">${esc(labels[i])}</text>` : ''}</g>`;
   }).join('');
-  return `<div style="position:relative"><svg class="chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="תדירות לפי קלף">${bars}<line class="exp" x1="2" x2="${W - 2}" y1="${y(expected)}" y2="${y(expected)}"/></svg></div>`;
+  return `<div style="position:relative"><svg class="chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(opts.aria ?? 'תדירות לפי קלף')}">${bars}<line class="exp" x1="2" x2="${W - 2}" y1="${y(expected)}" y2="${y(expected)}"/></svg></div>`;
 }
 
 export const SIM_COLORS = ['#E8603A', '#2E9FD0', '#B8921C', '#9B72E8', '#3BAE74'];
 
 /** Multi-series line chart, one y axis (net ₪), legend + end labels + crosshair tooltip. */
-export function lineChart(series: { name: string; points: number[] }[], xLabels: string[]): string {
+export function lineChart(series: { name: string; points: number[] }[], xLabels: string[], opts: { yFmt?: (v: number) => string; aria?: string; legend?: boolean } = {}): string {
+  const yFmt = opts.yFmt ?? ((v: number) => `${Math.round(v / 1000)}k`);
   const W = 340, H = 220, l = 46, r = 8, t = 10, b = 24;
   const all = series.flatMap((s) => s.points);
   let min = Math.min(0, ...all), max = Math.max(0, ...all);
@@ -76,13 +77,33 @@ export function lineChart(series: { name: string; points: number[] }[], xLabels:
   const x = (i: number) => l + ((W - l - r) * i) / Math.max(1, n - 1);
   const y = (v: number) => t + ((H - t - b) * (max - v)) / (max - min);
   const ticks = 4;
-  const grid = Array.from({ length: ticks + 1 }, (_, i) => min + ((max - min) * i) / ticks).map((v) => `<line class="grid" x1="${l}" x2="${W - r}" y1="${y(v)}" y2="${y(v)}"/><text x="${l - 6}" y="${y(v) + 4}" text-anchor="end">${Math.round(v / 1000)}k</text>`).join('');
+  const grid = Array.from({ length: ticks + 1 }, (_, i) => min + ((max - min) * i) / ticks).map((v) => `<line class="grid" x1="${l}" x2="${W - r}" y1="${y(v)}" y2="${y(v)}"/><text x="${l - 6}" y="${y(v) + 4}" text-anchor="end">${esc(yFmt(v))}</text>`).join('');
   const zero = `<line x1="${l}" x2="${W - r}" y1="${y(0)}" y2="${y(0)}" stroke="#b59a8b" stroke-width="1"/>`;
   const lines = series.map((s, k) => `<path d="${s.points.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join('')}" fill="none" stroke="${SIM_COLORS[k]}" stroke-width="2" stroke-linejoin="round"/>`).join('');
   const xl = [0, Math.floor(n / 2), n - 1].map((i, k) => `<text x="${x(i)}" y="${H - 6}" text-anchor="${['start', 'middle', 'end'][k]}">${esc(xLabels[i] ?? '')}</text>`).join('');
-  const legend = `<div class="legend">${series.map((s, k) => `<span><i style="background:${SIM_COLORS[k]}"></i>${esc(s.name)}</span>`).join('')}</div>`;
+  const legend = opts.legend === false ? '' : `<div class="legend">${series.map((s, k) => `<span><i style="background:${SIM_COLORS[k]}"></i>${esc(s.name)}</span>`).join('')}</div>`;
   const data = esc(JSON.stringify({ series: series.map((s) => s.points), names: series.map((s) => s.name), xLabels, n, l, r, W }));
-  return `<div class="linechart" style="position:relative" data-chart="${data}"><svg class="chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="יתרה לאורך זמן לכל אסטרטגיה">${grid}${zero}${lines}${xl}<line class="cross" x1="0" x2="0" y1="${t}" y2="${H - b}" stroke="#f7e9de" stroke-width="1" opacity="0"/></svg></div>${legend}`;
+  return `<div class="linechart" style="position:relative" data-chart="${data}"><svg class="chart" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(opts.aria ?? 'יתרה לאורך זמן לכל אסטרטגיה')}">${grid}${zero}${lines}${xl}<line class="cross" x1="0" x2="0" y1="${t}" y2="${H - b}" stroke="#f7e9de" stroke-width="1" opacity="0"/></svg></div>${legend}`;
+}
+
+// ---------- Lotto balls (SVG) ----------
+let ballId = 0;
+/** One Lotto ball. strong = the strong number (ember glow, same accent as the rest of the app). */
+export function ball(n: number, o: { strong?: boolean; size?: number; hit?: boolean; i?: number; anim?: boolean } = {}): string {
+  const id = `bl${ballId++}`, size = o.size ?? 44;
+  const fill = o.strong ? `<radialGradient id="${id}" cx="36%" cy="30%" r="75%"><stop offset="0" stop-color="#ffd08a"/><stop offset=".45" stop-color="#ff8a3d"/><stop offset="1" stop-color="#c63d0e"/></radialGradient>`
+    : `<radialGradient id="${id}" cx="36%" cy="30%" r="75%"><stop offset="0" stop-color="#ffffff"/><stop offset=".55" stop-color="#fff1e3"/><stop offset="1" stop-color="#d9bba5"/></radialGradient>`;
+  return `<span class="ball ${o.strong ? 'strong' : ''} ${o.hit ? 'hit' : ''} ${o.anim === false ? '' : 'anim'}" style="width:${size}px;height:${size}px;--i:${o.i ?? 0}" role="img" aria-label="${o.strong ? `חזק ${n}` : n}${o.hit ? ' (פגיעה)' : ''}"><svg viewBox="0 0 40 40"><defs>${fill}</defs>
+    <circle cx="20" cy="20" r="18.5" fill="url(#${id})"/>${o.hit ? '<circle cx="20" cy="20" r="19" fill="none" stroke="#57d08f" stroke-width="2"/>' : ''}
+    ${o.strong ? '' : '<circle cx="20" cy="20" r="11.5" fill="#fffaf4" opacity=".9"/>'}
+    <ellipse cx="14" cy="11" rx="6" ry="3.4" fill="#fff" opacity="${o.strong ? '.45' : '.7'}" transform="rotate(-30 14 11)"/>
+    <text x="20" y="20" dy=".36em" text-anchor="middle" font-size="${n > 9 ? 15 : 16}" font-weight="800" fill="${o.strong ? '#fff' : '#2a1711'}">${n}</text></svg></span>`;
+}
+/** 6 numbers + strong number(s). drawn = highlight hits against a draw. */
+export function balls(nums: number[], strong: number[], o: { size?: number; anim?: boolean; drawn?: { nums: number[]; strong: number } } = {}): string {
+  const hitN = new Set(o.drawn?.nums ?? []);
+  let i = 0;
+  return `<div class="balls">${nums.map((n) => ball(n, { size: o.size, anim: o.anim, i: i++, hit: hitN.has(n) })).join('')}${strong.length ? '<span class="bsep" aria-hidden="true"></span>' : ''}${strong.map((n) => ball(n, { strong: true, size: o.size, anim: o.anim, i: i++, hit: o.drawn?.strong === n })).join('')}</div>`;
 }
 
 /** Wires hover tooltips for bar charts (data-tip) and line charts (crosshair). */

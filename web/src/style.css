@@ -85,6 +85,29 @@ h3 { font-size: 16px; font-weight: 700; margin: 0 0 6px; }
 .mc.hit { box-shadow: 0 0 0 2px var(--good); }
 .mc.off { opacity: .35; }
 
+/* lotto balls */
+.balls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.ball { display: inline-block; flex: none; filter: drop-shadow(0 6px 10px rgba(255, 90, 31, .28)); }
+.ball svg { width: 100%; height: 100%; }
+.ball text { font-family: inherit; font-variant-numeric: tabular-nums; }
+.ball.strong { filter: drop-shadow(0 0 12px rgba(255, 90, 31, .65)); }
+.ball.anim { animation: roll .75s cubic-bezier(.2, .8, .2, 1) both; animation-delay: calc(var(--i) * .11s); }
+.bsep { width: 1px; height: 26px; background: var(--line); margin: 0 4px; }
+@keyframes roll { from { transform: translateX(-40px) rotate(-220deg) scale(.5); opacity: 0; } 70% { opacity: 1; } to { transform: none; } }
+.game-seg { display: flex; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 3px; gap: 3px; }
+.game-seg button { border: 0; background: transparent; border-radius: 10px; padding: 7px 12px; min-height: 36px; cursor: pointer; font-weight: 700; font-size: 14px; color: var(--dust); }
+.game-seg button[aria-pressed='true'] { background: linear-gradient(135deg, var(--ember), #ff7d33); color: #fff; }
+.numpick { display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.numpick button { aspect-ratio: 1; border-radius: 50%; border: 1px solid var(--line); background: var(--raised); font-weight: 800; font-size: 14px; cursor: pointer; padding: 0; font-variant-numeric: tabular-nums; transition: transform .15s, background .15s; }
+.numpick button[aria-pressed='true'] { background: var(--face); color: var(--suit-black); border-color: var(--face); transform: scale(1.08); }
+.numpick.strongs button[aria-pressed='true'] { background: linear-gradient(135deg, var(--ember), var(--flame)); color: #fff; border-color: var(--ember); }
+.numpick .h { aspect-ratio: auto; }
+.ltable { border-top: 1px solid rgba(74, 44, 33, .6); padding-top: 10px; margin-top: 10px; }
+.ltable:first-child { border-top: 0; margin-top: 0; padding-top: 0; }
+.chip svg { width: 16px; height: 16px; display: inline-block; vertical-align: -3px; }
+table.lt td { white-space: nowrap; }
+.heat.n37 { grid-template-columns: repeat(7, 1fr); }
+
 /* hero numbers */
 .big { font-size: 44px; font-weight: 900; letter-spacing: -0.03em; line-height: 1; }
 .mid { font-size: 28px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; }

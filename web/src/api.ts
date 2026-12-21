@@ -5,6 +5,9 @@ import type { BudgetState, MonthMoney } from '../../src/shared/money';
 import type { Recommendation } from '../../src/shared/strategy';
 import type { GameId } from '../../src/shared/rules';
 import type { TestResult } from '../../src/shared/stats';
+import type { LottoDraw, LottoNext } from '../../src/shared/lotto-parse';
+import type { LottoManifest, LottoYearFile } from '../../src/shared/lotto-archive';
+import type { LottoBias, LottoEv, LottoForm, LottoModel, LottoTicket } from '../../src/shared/lotto';
 
 export const API = (import.meta.env.VITE_API as string | undefined) ?? 'https://kelef-ham.israelb014.workers.dev';
 export const ARCHIVE = 'https://israelb014.github.io/kelef-ham/archive/';
@@ -22,13 +25,25 @@ export interface PublicData {
   health: { streak: number; lastOk?: string; lastError?: string } | null;
   bestByProfile: Record<Profile, EvRow | null>;
 }
-export interface TicketRow { id: number; created_at: string; month: string; game: GameId; picks: Picks; stake: number; draws: number; first_no: number; cost: number; ev: number; source: string; note: string | null }
+export type Lottery = 'chance' | 'lotto';
+export interface TicketRow { lottery?: Lottery; id: number; created_at: string; month: string; game: GameId; picks: Picks; stake: number; draws: number; first_no: number; cost: number; ev: number; source: string; note: string | null }
 export interface ResultRow { ticket_id: number; draw_no: number; draw_date: string; hits: number; gross: number; net: number }
 export interface MeData {
-  settings: { budget: number; profile: Profile };
+  settings: { budget: number; profile: Profile; lottoAlert?: number | null };
   months: MonthMoney[]; budget: BudgetState;
   rec: (Recommendation & { date: string }) | null; recReason?: string;
   tickets: TicketRow[]; results: ResultRow[]; lastNo: number;
+  lottoRec?: LottoRec | null; lottoRecReason?: string;
+  byGame?: { lottery: Lottery; spent: number; tickets: number; won: number }[];
+}
+/** Lotto ticket row: game 'lotto', picks = the Lotto ticket. Results: hits = best tier 1..8 (0 = nothing). */
+export interface LottoTicketRow { lottery: 'lotto'; id: number; created_at: string; month: string; game: 'lotto'; picks: LottoTicket; stake: number; draws: number; first_no: number; cost: number; ev: number; source: string; note: string | null }
+export interface LottoRec { date: string; drawNo: number; ticket: LottoTicket; he: string; cost: number; ev: number; evLo: number; evHi: number; pop: number[]; sharers: number; jackpot: number }
+export interface LottoPublic {
+  next: (LottoNext & { checkedAt: string }) | null;
+  draws: LottoDraw[]; total: number; detailed: number; model: LottoModel; bias: LottoBias;
+  evTable: { form: LottoForm; double: boolean; he: string; cost: number; ev: number; evLo: number; evHi: number; pFirst: number }[];
+  tierP: number[]; ev: { regular: LottoEv; double: LottoEv };
 }
 export interface FairnessData { active: boolean; biasedCards: (number | null)[]; reasons: string[]; discovery: TestResult[]; validation: TestResult[]; full: TestResult[]; checkedAt: string; n: number; discoveryN: number; validationN: number }
 
@@ -54,6 +69,18 @@ export const api = {
     ]);
     return { manifest: m, files, recent };
   },
+  lottoPublic: () => call<LottoPublic>('/api/lotto/public'),
+  /** Lotto archive (GitHub Pages) from a given year + newer draws from D1. */
+  lottoArchive: async (fromYear = 0) => {
+    const base = `${(import.meta.env.VITE_ARCHIVE as string | undefined) ?? ARCHIVE}lotto/`;
+    const m = (await (await fetch(`${base}manifest.json`, { cache: 'no-cache' })).json()) as LottoManifest;
+    const [files, recent] = await Promise.all([
+      Promise.all(m.years.filter((y) => y.year >= fromYear).map(async (y) => (await (await fetch(`${base}${y.file}?n=${y.n}`)).json()) as LottoYearFile)),
+      call<{ draws: LottoDraw[] }>('/api/lotto/recent').then((r) => r.draws).catch(() => [] as LottoDraw[]),
+    ]);
+    return { manifest: m, files, recent };
+  },
+  addLottoTicket: (ticket: LottoTicket, source: 'manual' | 'generator', note?: string) => call<{ ticket: { id: number; first_no: number; cost: number; ev: number } }>('/api/tickets', { method: 'POST', body: JSON.stringify({ lottery: 'lotto', ticket, source, note }) }, true),
   fairness: () => call<FairnessData | null>('/api/fairness'),
   auth: (code: string) => fetch(API + '/api/auth', { method: 'POST', headers: { 'x-kh-code': code } }).then((r) => r.ok),
   me: () => call<MeData>('/api/me', {}, true),

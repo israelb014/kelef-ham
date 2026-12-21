@@ -7,6 +7,7 @@ import { History, STRATEGIES, cryptoRng, simulate, type StrategyId } from '../..
 import { budgetState } from '../../src/shared/money';
 import { heSlot } from '../../src/shared/time';
 import { api, getCode, setCode, type MeData, type PublicData, type FairnessData, type TicketRow } from './api';
+import { L, initLotto, loadLottoPublic, loadLottoArchive, needsArchive, lHome, lEngine, lStats, lGen, lTickets, lSim, byGameCard, alertCard, isLottoTicket, lottoClick, lottoSubmit } from './lotto';
 import { esc, money, pct, signed, odds, dmy, deal, miniPicks, miniDraw, ring, toast, tag, barChart, lineChart, wireCharts, ICONS, suitIcon, isRed } from './ui';
 
 const VERSION = __APP_VERSION__;
@@ -32,6 +33,9 @@ const NAV: Record<Route, { he: string; icon: string }> = {
   home: { he: 'בית', icon: ICONS.home }, engine: { he: 'מנוע', icon: ICONS.engine }, stats: { he: 'סטטיסטיקה', icon: ICONS.stats },
   gen: { he: 'מחולל', icon: ICONS.generator }, tickets: { he: 'הטפסים', icon: ICONS.tickets }, money: { he: 'כסף', icon: ICONS.money }, sim: { he: 'סימולטור', icon: ICONS.sim },
 };
+type Game = 'chance' | 'lotto';
+const GAME_KEY = 'kh-game';
+let game: Game = localStorage.getItem(GAME_KEY) === 'lotto' ? 'lotto' : 'chance';
 const route = (): Route => { const r = location.hash.replace(/^#\/?/, '') as Route; return ROUTES.includes(r) ? r : 'home'; };
 
 // ---------------- data loading ----------------
@@ -58,6 +62,7 @@ function shell(body: string) {
   <div class="app">
     <header class="top">
       <div class="brand">${ICONS.logo}<span>קלף חם</span></div>
+      <div class="game-seg" role="group" aria-label="משחק"><button data-act="game" data-v="chance" aria-pressed="${game === 'chance'}">צ'אנס</button><button data-act="game" data-v="lotto" aria-pressed="${game === 'lotto'}">לוטו</button></div>
       <button class="icon-btn ${getCode() ? 'on' : ''}" data-act="code" aria-label="${getCode() ? 'הקוד האישי מחובר' : 'הזנת קוד אישי'}">${ICONS.key}</button>
     </header>
     <div id="upd"></div>
@@ -274,9 +279,10 @@ function ticketStatus(t: TicketRow): string {
 function scrTickets(): string {
   if (!getCode()) return `<h1 class="screen">הטפסים שלי</h1>${needCode('הטפסים שלך')}`;
   if (!S.me) return `<h1 class="screen">הטפסים שלי</h1>${loading()}`;
-  const t = S.me.tickets;
+  const t = S.me.tickets.filter((x) => !isLottoTicket(x));
+  const lottoN = S.me.tickets.length - t.length;
   return `<h1 class="screen">הטפסים שלי</h1>
-    <p class="lede">כל טופס נבדק אוטומטית אחרי כל הגרלה, וזכייה מגיעה בהתראה.</p>
+    <p class="lede">כל טופס נבדק אוטומטית אחרי כל הגרלה, וזכייה מגיעה בהתראה.${lottoN ? ` יש גם ${lottoN === 1 ? 'טופס לוטו אחד' : `${lottoN} טפסי לוטו`} – עוברים במתג למעלה.` : ''}</p>
     <a class="btn block" href="#/gen" style="text-decoration:none;color:inherit;margin-bottom:14px">${ICONS.plus} הוספת טופס</a>
     ${t.length ? t.map(ticketStatus).join('') : '<div class="card"><p class="muted">עוד אין טפסים. טופס נוסף מהמחולל, מההמלצה היומית או מכפתור "קניתי" בהתראת הבוקר.</p></div>'}`;
 }
@@ -292,7 +298,9 @@ function scrMoney(): string {
       <div style="text-align:left"><div class="muted small">נטו החודש</div><div class="mid num" style="color:${b.net >= 0 ? 'var(--good)' : 'var(--bone)'}">${signed(b.net)}</div><div class="small muted">הוצאה ${money(b.spent)} · זכיות ${money(b.won)}</div>${b.locked ? `<div class="small" style="color:var(--flame)">נעול ${money(b.locked)}</div>` : ''}</div></div>
       ${b.exhausted ? '<p class="note">התקציב של החודש נגמר. ההמלצה היומית נעצרת עד החודש הבא – האפליקציה עצמה ממשיכה לעבוד.</p>' : ''}</div>
     <div class="card"><h2>תקציב חודשי</h2><form class="row" data-form="budget"><input name="budget" type="number" min="0" max="100000" step="5" inputmode="numeric" value="${me.settings.budget}" aria-label="תקציב חודשי בשקלים" style="flex:1;background:var(--ink);border:1px solid var(--line);border-radius:14px;padding:12px;font-size:18px"><button class="btn primary">שמירה</button></form>
-      <p class="small muted">זכיות חוזרות לתקציב, חוץ מ"רווח נעול": כשהחודש ברווח, חצי מהרווח נשמר בצד.</p></div>
+      <p class="small muted">זכיות חוזרות לתקציב, חוץ מ"רווח נעול": כשהחודש ברווח, חצי מהרווח נשמר בצד. התקציב משותף לצ'אנס וללוטו.</p></div>
+    ${byGameCard(me)}
+    ${game === 'lotto' ? alertCard(me) : ''}
     <div class="card"><h2>לפי חודש</h2>${me.months.length ? `<div class="scroll-x"><table><thead><tr><th>חודש</th><th>הוצאה</th><th>זכיות</th><th>נטו</th><th>החזר בפועל</th><th>צפוי</th></tr></thead><tbody>
       ${me.months.map((m) => `<tr><td>${m.month.split('-').reverse().join('/')}</td><td>${money(m.spent)}</td><td>${money(m.won)}</td><td>${signed(m.won - m.spent)}</td><td>${m.spent ? pct(m.won / m.spent) : '—'}</td><td>${m.spent ? pct(m.expected / m.spent) : '—'}</td></tr>`).join('')}
       <tr class="best"><td>סה"כ</td><td>${money(tot.spent)}</td><td>${money(tot.won)}</td><td>${signed(tot.won - tot.spent)}</td><td>${tot.spent ? pct(tot.won / tot.spent) : '—'}</td><td>${tot.spent ? pct(tot.expected / tot.spent) : '—'}</td></tr></tbody></table></div>
@@ -319,13 +327,18 @@ function scrSim(): string {
 }
 
 const SCREENS: Record<Route, () => string> = { home: scrHome, engine: scrEngine, stats: scrStats, gen: scrGen, tickets: scrTickets, money: scrMoney, sim: scrSim };
+const LOTTO_SCREENS: Record<Route, () => string> = { home: lHome, engine: lEngine, stats: lStats, gen: lGen, tickets: lTickets, money: scrMoney, sim: lSim };
 
 function render() {
   const r = route();
-  shell(SCREENS[r]());
-  document.title = `קלף חם · ${NAV[r].he}`;
-  if (['engine', 'stats', 'sim'].includes(r) && !S.arch) loadArchive().then(() => { if (route() === r) render(); }).catch(() => toast('הארכיון לא נטען. בדקו חיבור.'));
+  shell((game === 'lotto' ? LOTTO_SCREENS : SCREENS)[r]());
+  document.title = `קלף חם · ${game === 'lotto' ? 'לוטו' : "צ'אנס"} · ${NAV[r].he}`;
+  if (game === 'chance' && ['engine', 'stats', 'sim'].includes(r) && !S.arch) loadArchive().then(() => { if (route() === r && game === 'chance') render(); }).catch(() => toast('הארכיון לא נטען. בדקו חיבור.'));
+  if (game === 'lotto' && needsArchive(r) && !L.draws) loadLottoArchive().then(() => { if (route() === r && game === 'lotto') render(); }).catch(() => toast('ארכיון הלוטו לא נטען. בדקו חיבור.'));
+  if (game === 'lotto' && !L.pub && !L.pubError && !lottoPubP) lottoPubP = loadLottoPublic().then(() => { lottoPubP = null; if (game === 'lotto') render(); });
 }
+let lottoPubP: Promise<void> | null = null;
+initLotto({ me: () => S.me, meError: () => S.meError, render: () => render(), loadMe, codeDialog: () => codeDialog(), loading, needCode });
 
 // ---------------- actions ----------------
 function codeDialog() {
@@ -352,6 +365,7 @@ app.addEventListener('click', async (e) => {
   const g = S.gen;
   switch (act) {
     case 'code': codeDialog(); break;
+    case 'game': game = v === 'lotto' ? 'lotto' : 'chance'; localStorage.setItem(GAME_KEY, game); render(); break;
     case 'close': (document.getElementById('codeDlg') as HTMLDialogElement).close(); break;
     case 'logout': setCode(''); S.me = null; (document.getElementById('codeDlg') as HTMLDialogElement).close(); render(); break;
     case 'profile':
@@ -384,6 +398,7 @@ app.addEventListener('click', async (e) => {
     case 't-del':
       if (confirm(`למחוק את טופס #${v}?`)) { await api.delTicket(Number(v)).catch((er) => toast(er.message)); await loadMe(); render(); }
       break;
+    default: await lottoClick(act, v);
   }
 });
 
@@ -402,6 +417,8 @@ app.addEventListener('submit', async (e) => {
   } else if (kind === 'budget') {
     await api.settings({ budget: Number(data.get('budget')) }).then(() => toast('התקציב נשמר ✓')).catch((er) => toast(er.message));
     await loadMe(); render();
+  } else if (await lottoSubmit(kind, data)) {
+    // handled by the Lotto screens
   } else if (kind === 'sim') {
     S.simBudget = Math.max(5, Number(data.get('budget')) || 200);
     await loadArchive();
@@ -443,15 +460,16 @@ const newer = (a: string, b: string) => { const x = a.split('.').map(Number), y 
 // ---------------- boot ----------------
 window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
 render();
-Promise.all([loadPublic(), loadMe()]).then(render);
+Promise.all([loadPublic(), loadMe(), game === 'lotto' ? loadLottoPublic() : null]).then(render);
 setInterval(() => {
   if (document.visibilityState !== 'visible') return;
-  const before = JSON.stringify([S.pub?.draws[0]?.no, S.pub?.promos.length, S.me?.results.length, S.me?.tickets.length, S.me?.budget]);
-  Promise.all([loadPublic(), loadMe()]).then(() => {
-    const after = JSON.stringify([S.pub?.draws[0]?.no, S.pub?.promos.length, S.me?.results.length, S.me?.tickets.length, S.me?.budget]);
+  const snap = () => JSON.stringify([S.pub?.draws[0]?.no, S.pub?.promos.length, S.me?.results.length, S.me?.tickets.length, S.me?.budget, L.pub?.draws[0]?.no, L.pub?.next?.first]);
+  const before = snap();
+  Promise.all([loadPublic(), loadMe(), game === 'lotto' ? loadLottoPublic() : null]).then(() => {
+    const after = snap();
     if (before !== after && !document.querySelector('dialog[open]') && !['gen', 'sim'].includes(route())) render();
   });
 }, 120000);
 console.info(`קלף חם ${VERSION}`);
 // expose for tests
-(window as unknown as { __kh: unknown }).__kh = { S, ticketPrize };
+(window as unknown as { __kh: unknown }).__kh = { S, L, ticketPrize };
