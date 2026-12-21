@@ -1,7 +1,7 @@
 
 import { chromium } from 'playwright';
 import { readFileSync, mkdirSync } from 'node:fs';
-const code = readFileSync(process.env.HOME + '/work/keystores/kelef-ham/personal-code.txt', 'utf8').trim();
+const code = (process.env.KH_CODE ?? readFileSync(process.env.HOME + '/work/keystores/kelef-ham/personal-code.txt', 'utf8')).trim();
 const base = process.argv[2] ?? 'http://localhost:5199';
 const routes = (process.argv[3] ?? 'home,engine,stats,gen,tickets,money,sim').split(',');
 mkdirSync('shots', { recursive: true });

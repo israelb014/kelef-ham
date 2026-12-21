@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { budgetState, dailyAllowance } from '../src/shared/money';
 import { ilToUtc, ilParts, nextDraw, slotsAfter } from '../src/shared/time';
-import { buildChunks, appendToChunk, decodeArchive } from '../src/shared/archive';
 import { recommend, seededRng } from '../src/shared/strategy';
 
 describe('budget and profit lock', () => {
@@ -52,17 +51,3 @@ describe('Israel time and schedule', () => {
   });
 });
 
-describe('archive format', () => {
-  it('round-trips and appends', () => {
-    const draws = [
-      { date: '2025-12-31', cards: [1, 2, 3, 4] }, { date: '2026-01-01', cards: [0, 0, 0, 0] }, { date: '2026-01-01', cards: [7, 7, 7, 7] },
-    ];
-    let ch = buildChunks(draws);
-    expect(ch.map((c) => c.days)).toEqual(['2025-12-31:1', '2026-01-01:2']);
-    ch[1] = appendToChunk(ch[1], 4, { date: '2026-01-02', cards: [5, 6, 7, 0] });
-    const a = decodeArchive(ch);
-    expect(a.n).toBe(4); expect([...a.cards.slice(12)]).toEqual([5, 6, 7, 0]);
-    expect(a.days).toEqual(['2025-12-31', '2026-01-01', '2026-01-02']);
-    expect([...a.dayOfDraw]).toEqual([0, 1, 1, 2]);
-  });
-});

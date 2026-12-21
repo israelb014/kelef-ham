@@ -10,9 +10,10 @@
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p tsconfig.worker.json",
     "test": "vitest run",
     "worker:dev": "wrangler dev",
-    "deploy:worker": "wrangler d1 migrations apply kelef-ham --remote && wrangler deploy",
+    "deploy:worker": "wrangler d1 migrations apply kelef-ham-v2 --remote && wrangler deploy",
     "deploy:web": "vite build && wrangler pages deploy web/dist --project-name kelef-ham --branch main --commit-dirty=true",
-    "backfill": "node scripts/backfill.mjs"
+    "archive:build": "tsx scripts/build-archive.mjs",
+    "archive:roll": "tsx scripts/roll-archive.mjs"
   },
   "devDependencies": {
     "@capacitor/android": "^8.6.3",

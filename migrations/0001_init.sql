@@ -1,28 +1,19 @@
--- Draws in chronological order. seq = position in the archive (draw numbers restarted every year until 1998).
+-- Only draws newer than the static archive on Pages (normally less than a month; the monthly roll moves them out).
+-- One row per draw, the 4 cards as columns. No secondary index: an insert costs exactly 1 row written.
 CREATE TABLE draws (
-  seq INTEGER PRIMARY KEY,
-  no INTEGER NOT NULL,
+  no INTEGER PRIMARY KEY,
   date TEXT NOT NULL,
   time TEXT,
   s INTEGER NOT NULL, h INTEGER NOT NULL, d INTEGER NOT NULL, c INTEGER NOT NULL,
   source TEXT NOT NULL,
-  added_at TEXT NOT NULL DEFAULT (datetime('now')),
-  UNIQUE (date, no)
-);
-CREATE INDEX draws_no ON draws(no);
-
--- Compact archive for the apps: 4 chars per draw ('0'..'7' = 7..A, order ♠♥♦♣), one row per year.
-CREATE TABLE archive_chunks (
-  year INTEGER PRIMARY KEY,
-  first_seq INTEGER NOT NULL,
-  cards TEXT NOT NULL,
-  days TEXT NOT NULL -- "YYYY-MM-DD:count;..." in order
+  added_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
-CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+-- WITHOUT ROWID: a TEXT primary key would otherwise add a hidden index row to every write
+CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (datetime('now'))) WITHOUT ROWID;
 
 CREATE TABLE tickets (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id INTEGER PRIMARY KEY, -- no AUTOINCREMENT: it writes sqlite_sequence on every insert
   created_at TEXT NOT NULL,       -- ISO UTC
   month TEXT NOT NULL,            -- Israel month of purchase YYYY-MM
   game TEXT NOT NULL,
@@ -35,6 +26,7 @@ CREATE TABLE tickets (
   source TEXT NOT NULL,           -- manual | generator | push
   note TEXT
 );
+-- used by the ticket check after every draw (WHERE first_no <= ?)
 CREATE INDEX tickets_range ON tickets(first_no);
 
 CREATE TABLE ticket_results (
@@ -47,7 +39,7 @@ CREATE TABLE ticket_results (
   net REAL NOT NULL,
   checked_at TEXT NOT NULL,
   PRIMARY KEY (ticket_id, draw_no)
-);
+) WITHOUT ROWID;
 
 CREATE TABLE buy_tokens (
   token TEXT PRIMARY KEY,
@@ -55,7 +47,7 @@ CREATE TABLE buy_tokens (
   expires_at INTEGER NOT NULL,
   used_at INTEGER,
   ticket_id INTEGER
-);
+) WITHOUT ROWID;
 
 CREATE TABLE promos (
   id TEXT PRIMARY KEY,
@@ -65,10 +57,10 @@ CREATE TABLE promos (
   first_seen TEXT NOT NULL,
   last_seen TEXT NOT NULL,
   active INTEGER NOT NULL DEFAULT 1
-);
+) WITHOUT ROWID;
 
 CREATE TABLE push_log (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  id INTEGER PRIMARY KEY, -- no AUTOINCREMENT: it writes sqlite_sequence on every insert
   at TEXT NOT NULL DEFAULT (datetime('now')),
   kind TEXT NOT NULL,
   title TEXT NOT NULL,
@@ -76,4 +68,5 @@ CREATE TABLE push_log (
 );
 
 CREATE TABLE auth_fails (ip TEXT NOT NULL, at INTEGER NOT NULL);
+-- used by the rate limit (WHERE ip = ? AND at > ?)
 CREATE INDEX auth_fails_ip ON auth_fails(ip, at);

@@ -1,4 +1,5 @@
-import type { Chunk } from '../../src/shared/archive';
+import type { Manifest, YearFile } from '../../src/shared/archive';
+import type { ParsedDraw } from '../../src/shared/parse';
 import type { EvRow, Picks, Profile, TicketSpec } from '../../src/shared/ev';
 import type { BudgetState, MonthMoney } from '../../src/shared/money';
 import type { Recommendation } from '../../src/shared/strategy';
@@ -42,7 +43,16 @@ async function call<T>(path: string, init: RequestInit = {}, auth = false): Prom
 
 export const api = {
   public: () => call<PublicData>('/api/public'),
-  archive: () => call<{ chunks: Chunk[]; lastSeq: number }>('/api/archive'),
+  /** Static archive from Pages (same site) + newer draws from D1. */
+  archive: async () => {
+    const base = (import.meta.env.VITE_ARCHIVE as string | undefined) ?? '/archive/';
+    const m = (await (await fetch(`${base}manifest.json`, { cache: 'no-cache' })).json()) as Manifest;
+    const [files, recent] = await Promise.all([
+      Promise.all(m.years.map(async (y) => (await (await fetch(`${base}${y.file}?n=${y.n}`)).json()) as YearFile)),
+      call<{ draws: ParsedDraw[] }>('/api/recent').then((r) => r.draws).catch(() => [] as ParsedDraw[]),
+    ]);
+    return { manifest: m, files, recent };
+  },
   fairness: () => call<FairnessData | null>('/api/fairness'),
   auth: (code: string) => fetch(API + '/api/auth', { method: 'POST', headers: { 'x-kh-code': code } }).then((r) => r.ok),
   me: () => call<MeData>('/api/me', {}, true),

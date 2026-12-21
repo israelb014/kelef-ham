@@ -45,7 +45,7 @@ async function loadMe() {
 }
 let archP: Promise<void> | null = null;
 function loadArchive() {
-  archP ??= api.archive().then((a) => { S.arch = decodeArchive(a.chunks); }).catch((e) => { archP = null; throw e; });
+  archP ??= api.archive().then((a) => { S.arch = decodeArchive(a.files, a.recent); }).catch((e) => { archP = null; throw e; });
   return archP;
 }
 async function loadFair() { if (!S.fair) S.fair = await api.fairness().catch(() => null); }

@@ -2,7 +2,8 @@
 import { RULES, drawText, type GameId } from '../shared/rules';
 import { evForTicket, evTable, ticketCost, ticketPrize, validateTicket, bestForProfile, PROFILES, type Picks, type Profile, type TicketSpec } from '../shared/ev';
 import { parseCsv, parsePaisPage, parsePaisResults, rulesFingerprint, pagePrizeTable, findPromos, type ParsedDraw } from '../shared/parse';
-import { appendToChunk, decodeArchive, type Chunk } from '../shared/archive';
+import { decodeArchive, type Manifest, type YearFile } from '../shared/archive';
+import { Db } from './db';
 import { aggregate, decideBias, splitForBias, runTests, type BiasDecision } from '../shared/stats';
 import { budgetState, type MonthMoney } from '../shared/money';
 import { recommend, type Recommendation } from '../shared/strategy';
@@ -14,7 +15,10 @@ export interface Env {
   NTFY_TOPIC: string;
   PUBLIC_URL: string; // this Worker
   WEB_URL: string;    // Pages site
+  ARCHIVE_URL: string; // static archive on Pages (…/archive/)
 }
+/** Env as the code sees it: DB is the counting wrapper. */
+export type AppEnv = Omit<Env, 'DB'> & { DB: Db };
 
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36';
 const PAIS_RESULTS = 'https://www.pais.co.il/chance/';
@@ -37,11 +41,11 @@ async function fetchText(url: string, timeoutMs = 20000): Promise<string> {
   return t;
 }
 
-async function getMeta<T>(env: Env, k: string, fallback: T): Promise<T> {
+async function getMeta<T>(env: AppEnv, k: string, fallback: T): Promise<T> {
   const row = await env.DB.prepare('SELECT v FROM meta WHERE k = ?').bind(k).first<{ v: string }>();
   return row ? (JSON.parse(row.v) as T) : fallback;
 }
-async function setMeta(env: Env, k: string, v: unknown) {
+async function setMeta(env: AppEnv, k: string, v: unknown) {
   await env.DB.prepare("INSERT INTO meta (k, v, updated_at) VALUES (?, ?, datetime('now')) ON CONFLICT(k) DO UPDATE SET v = excluded.v, updated_at = excluded.updated_at").bind(k, JSON.stringify(v)).run();
 }
 
@@ -52,15 +56,17 @@ function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-async function authorized(req: Request, env: Env): Promise<Response | null> {
+async function authorized(req: Request, env: AppEnv): Promise<Response | null> {
   const ip = req.headers.get('cf-connecting-ip') ?? 'unknown';
   const since = Date.now() - 3600e3;
   const fails = await env.DB.prepare('SELECT COUNT(*) AS n FROM auth_fails WHERE ip = ? AND at > ?').bind(ip, since).first<{ n: number }>();
   if ((fails?.n ?? 0) >= 10) return err('יותר מדי ניסיונות. נסו שוב בעוד שעה.', 429);
   const code = (req.headers.get('x-kh-code') ?? '').trim().toUpperCase();
   if (env.PERSONAL_CODE && code && timingSafeEqual(code, env.PERSONAL_CODE.trim().toUpperCase())) return null;
-  await env.DB.prepare('INSERT INTO auth_fails (ip, at) VALUES (?, ?)').bind(ip, Date.now()).run();
-  await env.DB.prepare('DELETE FROM auth_fails WHERE at < ?').bind(since).run();
+  if (env.DB.nonEssentialAllowed) {
+    await env.DB.prepare('INSERT INTO auth_fails (ip, at) VALUES (?, ?)').bind(ip, Date.now()).run();
+    await env.DB.prepare('DELETE FROM auth_fails WHERE at < ?').bind(since).run();
+  }
   return err('קוד אישי שגוי', 401);
 }
 
@@ -70,7 +76,7 @@ function randomToken(bytes = 24): string {
 
 // ---------------- push ----------------
 interface PushOpts { title: string; message: string; priority?: 1 | 2 | 3 | 4 | 5; tags?: string[]; actions?: unknown[]; click?: string }
-async function push(env: Env, kind: string, o: PushOpts): Promise<boolean> {
+async function push(env: AppEnv, kind: string, o: PushOpts): Promise<boolean> {
   let ok = false;
   try {
     const r = await fetch('https://ntfy.sh/', {
@@ -80,29 +86,42 @@ async function push(env: Env, kind: string, o: PushOpts): Promise<boolean> {
     });
     ok = r.ok;
   } catch { ok = false; }
-  await env.DB.prepare('INSERT INTO push_log (kind, title, ok) VALUES (?, ?, ?)').bind(kind, o.title, ok ? 1 : 0).run();
+  if (env.DB.nonEssentialAllowed) await env.DB.prepare('INSERT INTO push_log (kind, title, ok) VALUES (?, ?, ?)').bind(kind, o.title, ok ? 1 : 0).run();
   return ok;
 }
 
 // ---------------- draws ----------------
-interface DrawRow { seq: number; no: number; date: string; time: string | null; s: number; h: number; d: number; c: number }
+interface DrawRow { no: number; date: string; time: string | null; s: number; h: number; d: number; c: number }
 const rowCards = (r: DrawRow) => [r.s, r.h, r.d, r.c];
+const rowDraw = (r: DrawRow): ParsedDraw => ({ no: r.no, date: r.date, time: r.time, cards: rowCards(r) });
 
-async function lastDraw(env: Env): Promise<DrawRow | null> {
-  return env.DB.prepare('SELECT * FROM draws ORDER BY seq DESC LIMIT 1').first<DrawRow>();
+/** The static archive's manifest (Pages). Cached at the edge for 10 minutes. */
+async function getManifest(env: AppEnv): Promise<Manifest> {
+  const r = await fetch(`${env.ARCHIVE_URL}manifest.json`, { cf: { cacheTtl: 600, cacheEverything: true } } as RequestInit);
+  if (!r.ok) throw new Error(`manifest → HTTP ${r.status}`);
+  return r.json();
 }
 
-async function insertDraw(env: Env, seq: number, d: ParsedDraw, source: string) {
-  const year = Number(d.date.slice(0, 4));
-  const chunk = await env.DB.prepare('SELECT * FROM archive_chunks WHERE year = ?').bind(year).first<Chunk>();
-  const next = appendToChunk(chunk, seq, d);
-  await env.DB.batch([
-    env.DB.prepare('INSERT INTO draws (seq, no, date, time, s, h, d, c, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)').bind(seq, d.no, d.date, d.time, ...d.cards, source),
-    env.DB.prepare('INSERT INTO archive_chunks (year, first_seq, cards, days) VALUES (?, ?, ?, ?) ON CONFLICT(year) DO UPDATE SET cards = excluded.cards, days = excluded.days').bind(next.year, next.first_seq, next.cards, next.days),
-  ]);
+/** Draws kept in D1 = only those newer than the static archive (normally less than a month). */
+async function recentDraws(env: AppEnv, limit = 2000): Promise<ParsedDraw[]> {
+  const { results } = await env.DB.prepare('SELECT * FROM draws ORDER BY no DESC LIMIT ?').bind(limit).all<DrawRow>();
+  return results.map(rowDraw);
 }
 
-async function jobDraws(env: Env): Promise<{ added: number[]; source: string }> {
+/** Latest known draw: D1 first, else the end of the static archive. */
+async function lastKnown(env: AppEnv): Promise<ParsedDraw> {
+  const row = await env.DB.prepare('SELECT * FROM draws ORDER BY no DESC LIMIT 1').first<DrawRow>();
+  const m = await getManifest(env);
+  if (row && row.no >= m.lastNo) return rowDraw(row);
+  return m.tail[0];
+}
+
+/** One row per draw, four card columns, no secondary index → exactly 1 row written. */
+async function insertDraw(env: AppEnv, d: ParsedDraw, source: string) {
+  await env.DB.prepare('INSERT OR IGNORE INTO draws (no, date, time, s, h, d, c, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(d.no, d.date, d.time, ...d.cards, source).run();
+}
+
+async function jobDraws(env: AppEnv): Promise<{ added: number[]; source: string }> {
   let parsed: ParsedDraw[] = [];
   let source = 'pais';
   const errors: string[] = [];
@@ -113,8 +132,7 @@ async function jobDraws(env: Env): Promise<{ added: number[]; source: string }> 
     try { parsed = parsePaisResults(await fetchText(PAIS_BACKUP)); source = 'paisresults'; } catch (e2) { errors.push(String(e2)); }
   }
   if (!parsed.length) throw new Error(errors.join(' | '));
-  const last = await lastDraw(env);
-  if (!last) throw new Error('the archive is empty – run the backfill first');
+  const last = await lastKnown(env);
   let fresh = parsed.filter((d) => d.no > last.no).sort((a, b) => a.no - b.no);
   if (fresh.length && fresh[0].no > last.no + 1) {
     // a gap: fill it from the official CSV (newest first, stop at the last stored number)
@@ -127,9 +145,8 @@ async function jobDraws(env: Env): Promise<{ added: number[]; source: string }> 
     } catch (e) { errors.push(`gap fill: ${e}`); }
   }
   const added: number[] = [];
-  let seq = last.seq;
   for (const d of fresh) {
-    await insertDraw(env, ++seq, d, source);
+    await insertDraw(env, d, source);
     added.push(d.no);
   }
   for (const [i, d] of fresh.entries()) {
@@ -139,7 +156,7 @@ async function jobDraws(env: Env): Promise<{ added: number[]; source: string }> 
   return { added, source };
 }
 
-async function pushDraw(env: Env, d: ParsedDraw, results: { ticket: number; net: number }[]) {
+async function pushDraw(env: AppEnv, d: ParsedDraw, results: { ticket: number; net: number }[]) {
   const when = `${d.date.split('-').reverse().join('/')}${d.time ? ` ${d.time}` : ''}`;
   const t = results.length ? `נבדקו ${results.length} טפסים. ${results.filter((r) => r.net > 0).length ? 'יש זכייה!' : 'בלי זכייה.'}` : 'אין טפסים פעילים להגרלה הזאת.';
   await push(env, 'draw', { title: `צ'אנס ${d.no} – ${drawText(d.cards)}`, message: `${when}\n${t}`, priority: 2 });
@@ -147,7 +164,7 @@ async function pushDraw(env: Env, d: ParsedDraw, results: { ticket: number; net:
 
 interface TicketRow { id: number; created_at: string; month: string; game: GameId; picks: string; stake: number; draws: number; first_no: number; cost: number; ev: number; source: string; note: string | null }
 
-async function checkTickets(env: Env, d: ParsedDraw): Promise<{ ticket: number; net: number }[]> {
+async function checkTickets(env: AppEnv, d: ParsedDraw): Promise<{ ticket: number; net: number }[]> {
   const { results: tickets } = await env.DB.prepare('SELECT * FROM tickets WHERE first_no <= ?1 AND first_no + draws > ?1 AND id NOT IN (SELECT ticket_id FROM ticket_results WHERE draw_no = ?1)').bind(d.no).all<TicketRow>();
   const out: { ticket: number; net: number }[] = [];
   for (const t of tickets) {
@@ -174,15 +191,15 @@ function picksText(p: Picks): string {
 
 // ---------------- personal data ----------------
 interface Settings { budget: number; profile: Profile }
-const getSettings = (env: Env) => getMeta<Settings>(env, 'settings', { budget: DEFAULT_BUDGET, profile: 'small' });
+const getSettings = (env: AppEnv) => getMeta<Settings>(env, 'settings', { budget: DEFAULT_BUDGET, profile: 'small' });
 
-async function monthMoney(env: Env, month: string): Promise<MonthMoney> {
+async function monthMoney(env: AppEnv, month: string): Promise<MonthMoney> {
   const s = await env.DB.prepare('SELECT COALESCE(SUM(cost),0) AS spent, COALESCE(SUM(cost*ev),0) AS expected FROM tickets WHERE month = ?').bind(month).first<{ spent: number; expected: number }>();
   const w = await env.DB.prepare('SELECT COALESCE(SUM(net),0) AS won FROM ticket_results WHERE month = ?').bind(month).first<{ won: number }>();
   return { month, spent: s?.spent ?? 0, won: w?.won ?? 0, expected: s?.expected ?? 0 };
 }
 
-async function allMonths(env: Env): Promise<MonthMoney[]> {
+async function allMonths(env: AppEnv): Promise<MonthMoney[]> {
   const { results: a } = await env.DB.prepare('SELECT month, SUM(cost) AS spent, SUM(cost*ev) AS expected FROM tickets GROUP BY month').all<{ month: string; spent: number; expected: number }>();
   const { results: b } = await env.DB.prepare('SELECT month, SUM(net) AS won FROM ticket_results GROUP BY month').all<{ month: string; won: number }>();
   const map = new Map<string, MonthMoney>();
@@ -191,13 +208,13 @@ async function allMonths(env: Env): Promise<MonthMoney[]> {
   return [...map.values()].sort((x, y) => y.month.localeCompare(x.month));
 }
 
-async function activePromoFactor(env: Env): Promise<number> {
+async function activePromoFactor(env: AppEnv): Promise<number> {
   const r = await env.DB.prepare('SELECT MAX(factor) AS f FROM promos WHERE active = 1').first<{ f: number | null }>();
   return r?.f && r.f > 1 ? r.f : 1;
 }
 
 /** Today's recommendation, stored so the push, the app and the "bought" button all agree. */
-async function todaysRec(env: Env, opts: { create: boolean }): Promise<{ rec: (Recommendation & { date: string }) | null; reason?: string }> {
+async function todaysRec(env: AppEnv, opts: { create: boolean }): Promise<{ rec: (Recommendation & { date: string }) | null; reason?: string }> {
   const now = ilParts();
   const key = `rec:${now.date}`;
   const stored = await getMeta<(Recommendation & { date: string }) | null>(env, key, null);
@@ -215,11 +232,10 @@ async function todaysRec(env: Env, opts: { create: boolean }): Promise<{ rec: (R
   return { rec: full };
 }
 
-async function createTicket(env: Env, spec: TicketSpec, source: string, note: string | null) {
+async function createTicket(env: AppEnv, spec: TicketSpec, source: string, note: string | null) {
   const problem = validateTicket(spec);
   if (problem) throw new Error(problem);
-  const last = await lastDraw(env);
-  if (!last) throw new Error('no draws yet');
+  const last = await lastKnown(env);
   const nd = nextDraw({ no: last.no, date: last.date, time: last.time });
   const now = ilParts();
   const cost = ticketCost(spec);
@@ -230,14 +246,14 @@ async function createTicket(env: Env, spec: TicketSpec, source: string, note: st
 }
 
 // ---------------- jobs ----------------
-async function jobMorning(env: Env, force = false) {
+async function jobMorning(env: AppEnv, force = false) {
   const now = ilParts();
   if (!force && now.wd === 6) return { skipped: 'shabbat' };
   if (!force && (await getMeta<string | null>(env, 'morning_sent', null)) === now.date) return { skipped: 'already sent' };
   const { rec, reason } = await todaysRec(env, { create: true });
   if (!rec) return { skipped: reason };
-  const last = await lastDraw(env);
-  const nd = nextDraw({ no: last!.no, date: last!.date, time: last!.time });
+  const last = await lastKnown(env);
+  const nd = nextDraw({ no: last.no, date: last.date, time: last.time });
   const token = randomToken();
   const spec: TicketSpec = { game: rec.game, picks: rec.picks, stake: rec.stake, draws: rec.draws };
   await env.DB.prepare('INSERT INTO buy_tokens (token, payload, expires_at) VALUES (?, ?, ?)').bind(token, JSON.stringify(spec), Date.now() + TOKEN_TTL_MS).run();
@@ -257,7 +273,7 @@ async function jobMorning(env: Env, force = false) {
   return { sent: ok, token: force ? token : undefined };
 }
 
-async function jobSummary(env: Env, force = false) {
+async function jobSummary(env: AppEnv, force = false) {
   const now = ilParts();
   const today = now.date;
   const res = await env.DB.prepare('SELECT COUNT(*) AS n, SUM(net > 0) AS wins, COALESCE(SUM(net),0) AS won FROM ticket_results WHERE draw_date = ?').bind(today).first<{ n: number; wins: number; won: number }>();
@@ -280,18 +296,34 @@ async function jobSummary(env: Env, force = false) {
   return { sent: ok };
 }
 
-async function computeBias(env: Env): Promise<BiasDecision> {
-  const { results } = await env.DB.prepare('SELECT * FROM archive_chunks').all<Chunk>();
-  const a = decodeArchive(results);
+async function loadFullArchive(env: AppEnv) {
+  const m = await getManifest(env);
+  const files = await Promise.all(m.years.map(async (y) => {
+    const r = await fetch(`${env.ARCHIVE_URL}${y.file}`, { cf: { cacheTtl: 3600, cacheEverything: true } } as RequestInit);
+    if (!r.ok) throw new Error(`${y.file} → HTTP ${r.status}`);
+    return (await r.json()) as YearFile;
+  }));
+  return decodeArchive(files, await recentDraws(env));
+}
+
+async function computeBias(env: AppEnv): Promise<BiasDecision> {
+  const a = await loadFullArchive(env);
   const sp = splitForBias(a.n);
   const d = decideBias(aggregate(a.cards, ...sp.discovery), aggregate(a.cards, ...sp.validation));
   const full = runTests(aggregate(a.cards));
   const decision = { ...d, checkedAt: new Date().toISOString(), full, n: a.n };
-  await setMeta(env, 'bias', decision);
+  if (env.DB.nonEssentialAllowed) await setMeta(env, 'bias', decision);
   return decision;
 }
 
-async function jobPromos(env: Env) {
+/** Deletes D1 draws that the live static archive already contains (after the monthly roll was deployed). */
+async function pruneRolled(env: AppEnv) {
+  const m = await getManifest(env);
+  const r = await env.DB.prepare('DELETE FROM draws WHERE no <= ?').bind(m.lastNo).run();
+  return { archiveLastNo: m.lastNo, deleted: r.meta.changes ?? 0 };
+}
+
+async function jobPromos(env: AppEnv) {
   const pages = [PAIS_RESULTS, PAIS_HOME, RULES.source.howToPlay];
   const found: { id: string; text: string; factor: number; url: string }[] = [];
   let reached = 0;
@@ -299,6 +331,7 @@ async function jobPromos(env: Env) {
     try { for (const p of await findPromos(await fetchText(url))) found.push({ ...p, url }); reached++; } catch { /* counted below */ }
   }
   if (!reached) throw new Error('promo scan: no page reachable');
+  if (!env.DB.nonEssentialAllowed) return { found: found.length, skipped: 'D1 write limit' };
   const nowIso = new Date().toISOString();
   const { results: known } = await env.DB.prepare('SELECT id FROM promos').all<{ id: string }>();
   const knownIds = new Set(known.map((k) => k.id));
@@ -317,7 +350,7 @@ async function jobPromos(env: Env) {
   return { found: found.length, fresh: fresh.length };
 }
 
-async function jobRules(env: Env, force = false) {
+async function jobRules(env: AppEnv, force = false) {
   const html = await fetchText(RULES.source.howToPlay);
   const fp = await rulesFingerprint(html);
   const table = pagePrizeTable(html);
@@ -333,13 +366,15 @@ async function jobRules(env: Env, force = false) {
   return next;
 }
 
-/** Runs a job and keeps the failure streak; one push after 3 failures in a row. */
-async function tracked(env: Env, name: string, fn: () => Promise<unknown>) {
+/** Runs a job and keeps the failure streak; one push after 3 failures in a row.
+ *  Health is written only when something changed or every 6 hours (each write is a D1 row written). */
+async function tracked(env: AppEnv, name: string, fn: () => Promise<unknown>) {
   const key = `health:${name}`;
   const h = await getMeta<{ streak: number; lastOk?: string; lastError?: string; alerted?: boolean }>(env, key, { streak: 0 });
   try {
     const r = await fn();
-    await setMeta(env, key, { streak: 0, lastOk: new Date().toISOString(), lastResult: r });
+    const stale = !h.lastOk || Date.now() - Date.parse(h.lastOk) > 6 * 3600e3;
+    if ((h.streak > 0 || stale) && env.DB.nonEssentialAllowed) await setMeta(env, key, { streak: 0, lastOk: new Date().toISOString(), lastResult: r });
     return r;
   } catch (e) {
     const streak = h.streak + 1;
@@ -347,12 +382,12 @@ async function tracked(env: Env, name: string, fn: () => Promise<unknown>) {
     if (streak >= 3 && !alerted) {
       alerted = await push(env, 'error', { title: 'קלף חם – תקלה', message: `"${name}" נכשל ${streak} פעמים ברצף.\n${String(e).slice(0, 300)}`, priority: 3 });
     }
-    await setMeta(env, key, { ...h, streak, lastError: String(e).slice(0, 500), lastErrorAt: new Date().toISOString(), alerted });
+    try { await setMeta(env, key, { ...h, streak, lastError: String(e).slice(0, 500), lastErrorAt: new Date().toISOString(), alerted }); } catch { /* D1 may be the failure */ }
     return { error: String(e) };
   }
 }
 
-async function scheduled(cron: string, env: Env) {
+async function scheduled(cron: string, env: AppEnv) {
   const now = ilParts();
   if (cron === '10 * * * *') {
     if (now.hh < 9 || now.hh > 23) return;
@@ -360,8 +395,11 @@ async function scheduled(cron: string, env: Env) {
     if (now.hh === 9) {
       await tracked(env, 'promos', () => jobPromos(env));
       await tracked(env, 'fairness', () => computeBias(env));
-      await env.DB.prepare('DELETE FROM buy_tokens WHERE expires_at < ?').bind(Date.now() - 7 * 864e5).run();
-      await env.DB.prepare("DELETE FROM push_log WHERE at < datetime('now', '-60 days')").run();
+      await tracked(env, 'prune', () => pruneRolled(env));
+      if (env.DB.nonEssentialAllowed) {
+        await env.DB.prepare('DELETE FROM buy_tokens WHERE expires_at < ?').bind(Date.now() - 7 * 864e5).run();
+        await env.DB.prepare("DELETE FROM push_log WHERE at < datetime('now', '-60 days')").run();
+      }
     }
     if (now.wd === 0 && now.hh === 10) await tracked(env, 'rules', () => jobRules(env));
   } else if (cron === '30 * * * *') {
@@ -371,9 +409,12 @@ async function scheduled(cron: string, env: Env) {
 }
 
 // ---------------- HTTP ----------------
-async function publicSummary(env: Env) {
-  const { results: recent } = await env.DB.prepare('SELECT * FROM draws ORDER BY seq DESC LIMIT 12').all<DrawRow>();
-  const total = await env.DB.prepare('SELECT COUNT(*) AS n, MIN(date) AS first FROM draws').first<{ n: number; first: string }>();
+async function publicSummary(env: AppEnv) {
+  const m = await getManifest(env);
+  const d1 = (await recentDraws(env, 12)).filter((d) => d.no > m.lastNo);
+  const recent = [...d1, ...m.tail].slice(0, 12);
+  const extra = await env.DB.prepare('SELECT COUNT(*) AS n FROM draws WHERE no > ?').bind(m.lastNo).first<{ n: number }>();
+  const total = { n: m.total + (extra?.n ?? 0), first: m.firstDate };
   const last = recent[0];
   const next = last ? nextDraw({ no: last.no, date: last.date, time: last.time }) : null;
   const { results: promos } = await env.DB.prepare('SELECT id, text, factor, url, first_seen, last_seen FROM promos WHERE active = 1').all();
@@ -382,7 +423,7 @@ async function publicSummary(env: Env) {
   const health = await getMeta(env, 'health:draws', null);
   const factor = await activePromoFactor(env);
   return {
-    draws: recent.map((r) => ({ no: r.no, date: r.date, time: r.time, cards: rowCards(r) })),
+    draws: recent,
     total: total?.n ?? 0, firstDate: total?.first ?? null,
     next,
     promos, promoFactor: factor,
@@ -392,7 +433,7 @@ async function publicSummary(env: Env) {
   };
 }
 
-async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+async function handle(req: Request, env: AppEnv, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname.replace(/\/+$/, '') || '/';
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
@@ -400,16 +441,12 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   if (path === '/' ) return Response.redirect(env.WEB_URL, 302);
   if (path === '/api/public' && req.method === 'GET') return json(await publicSummary(env), 200, { 'cache-control': 'public, max-age=30' });
   if (path === '/api/rules' && req.method === 'GET') return json({ rules: RULES, ev: evTable(RULES, await activePromoFactor(env)) });
-  if (path === '/api/archive' && req.method === 'GET') {
-    const last = await lastDraw(env);
-    const etag = `"a${last?.seq ?? 0}"`;
-    if (req.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers: { etag, ...CORS } });
-    const { results } = await env.DB.prepare('SELECT year, first_seq, cards, days FROM archive_chunks ORDER BY year').all<Chunk>();
-    return json({ chunks: results, lastSeq: last?.seq ?? 0 }, 200, { etag, 'cache-control': 'public, max-age=120' });
-  }
+  // draws newer than the static archive (D1). The apps merge them with /archive/*.json from Pages.
+  if (path === '/api/recent' && req.method === 'GET') return json({ draws: await recentDraws(env) }, 200, { 'cache-control': 'public, max-age=60' });
+  if (path === '/api/usage' && req.method === 'GET') return json({ date: env.DB.utcDate(), rowsWrittenToday: env.DB.total, softLimit: 50000, dailyLimit: 100000 });
   if (path === '/api/fairness' && req.method === 'GET') return json(await getMeta(env, 'bias', null));
   if (path === '/api/health') {
-    const keys = ['draws', 'promos', 'fairness', 'rules', 'morning', 'summary'];
+    const keys = ['draws', 'promos', 'fairness', 'prune', 'rules', 'morning', 'summary'];
     const out: Record<string, unknown> = {};
     for (const k of keys) out[k] = await getMeta(env, `health:${k}`, null);
     return json(out);
@@ -454,7 +491,7 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     const { results: tickets } = await env.DB.prepare('SELECT * FROM tickets ORDER BY id DESC LIMIT 300').all<TicketRow>();
     const ids = tickets.map((t) => t.id);
     const results = ids.length ? (await env.DB.prepare(`SELECT * FROM ticket_results WHERE ticket_id IN (${ids.map(() => '?').join(',')})`).bind(...ids).all()).results : [];
-    const last = await lastDraw(env);
+    const last = await lastKnown(env);
     return json({
       settings, months, budget: budgetState(cur, settings.budget), rec, recReason: reason,
       tickets: tickets.map((t) => ({ ...t, picks: JSON.parse(t.picks) })), results, lastNo: last?.no ?? 0,
@@ -488,7 +525,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
     const force = url.searchParams.get('force') === '1';
     const jobs: Record<string, () => Promise<unknown>> = {
       draws: () => jobDraws(env), morning: () => jobMorning(env, force), summary: () => jobSummary(env, force),
-      promos: () => jobPromos(env), fairness: () => computeBias(env).then((d) => ({ active: d.active, biasedCards: d.biasedCards })), rules: () => jobRules(env, force),
+      promos: () => jobPromos(env), fairness: () => computeBias(env).then((d) => ({ active: d.active, biasedCards: d.biasedCards, n: d.discoveryN + d.validationN })), rules: () => jobRules(env, force),
+      prune: () => pruneRolled(env),
     };
     if (!job || !jobs[job]) return err('unknown job');
     try { return json({ ok: true, result: await tracked(env, job, jobs[job]) }); } catch (e) { return err(String(e), 500); }
@@ -496,11 +534,26 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
   return err('not found', 404);
 }
 
+/** Wraps every invocation: counts rows written, warns once above the soft limit, saves the daily counter. */
+async function withDb<T>(env: Env, fn: (e: AppEnv) => Promise<T>): Promise<T> {
+  const db = new Db(env.DB);
+  const appEnv: AppEnv = { ...env, DB: db };
+  try { await db.load(); } catch { /* D1 unavailable: keep going, writes will fail on their own */ }
+  try {
+    return await fn(appEnv);
+  } finally {
+    try {
+      if (db.shouldAlert()) await push(appEnv, 'quota', { title: 'קלף חם – מתקרבים למכסת D1', message: `נכתבו היום ${db.total.toLocaleString('he-IL')} שורות ב-D1 (המכסה החינמית: 100,000 ביום, מתאפסת ב-00:00 UTC).\nכתיבות לא חיוניות (לוגים, מבצעים, מטמון) עצרו עד האיפוס. הגרלות, טפסים וזכיות ממשיכים.`, priority: 4 });
+      await db.flush();
+    } catch { /* never fail the request because of the counter */ }
+  }
+}
+
 export default {
   fetch(req: Request, env: Env, ctx: ExecutionContext) {
-    return handle(req, env, ctx).catch((e) => err(`server error: ${e instanceof Error ? e.message : e}`, 500));
+    return withDb(env, (e) => handle(req, e, ctx)).catch((er) => err(`server error: ${er instanceof Error ? er.message : er}`, 500));
   },
   scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
-    ctx.waitUntil(scheduled(controller.cron, env));
+    ctx.waitUntil(withDb(env, (e) => scheduled(controller.cron, e)));
   },
 };

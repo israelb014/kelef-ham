@@ -41,10 +41,21 @@
 ## איך זה עובד
 
 ```
-pais.co.il ──► Worker (Cron) ──► D1 ──► API ──► ווב (Pages) ◄── Android / Windows / Linux
-                  │
-                  └──► ntfy.sh ──► התראות לטלפון
+pais.co.il ──► Worker (Cron) ──► D1 (הגרלות אחרונות, טפסים, כסף) ──► API ──┐
+                  │                                                         ▼
+                  └──► ntfy.sh ──► התראות לטלפון        ווב (Pages) + /archive/*.json ◄── Android / Windows / Linux
 ```
+
+### ארכיון סטטי ומכסת D1
+
+התוכנית החינמית של D1 מאפשרת 100,000 שורות כתובות ביום. לכן הארכיון ההיסטורי לא נמצא ב-D1:
+
+- `web/public/archive/<שנה>.json` – קובץ אחד לכל שנה (4 תווים לכל הגרלה), ו-`manifest.json` עם הסיכום ו-12 ההגרלות האחרונות. Pages מגיש אותם דחוסים (brotli). סטטיסטיקה, בדיקת הוגנות וסימולטור קוראים מהם, ומוסיפים את ההגרלות שב-D1.
+- D1 שומר רק הגרלות שאחרי הארכיון הסטטי (שורה אחת להגרלה, 4 הקלפים כעמודות), טפסים, כסף, הגדרות ו-tokens.
+- בונים מחדש מקובץ ה-CSV הרשמי: `npm run archive:build` ואז `npm run deploy:web`.
+- פעם בחודש (1 בחודש, 03:23) `roll-archive.yml` מגלגל את הגרלות החודש שעבר לקבצים הסטטיים, עושה commit עם `[skip ci]` ופורס ל-Pages. ה-Worker מוחק מ-D1 רק הגרלות שכבר מופיעות ב-manifest החי, כך ששום הגרלה לא הולכת לאיבוד.
+- הפריסה מתוך Actions צריכה secret בשם `CLOUDFLARE_API_TOKEN` (הרשאת Pages Edit). בלעדיו ה-workflow רק עושה commit, וההגרלות נשארות ב-D1 עד הפריסה הבאה (`npm run deploy:web` מקומי).
+- מונה כתיבות יומי ב-Worker (`/api/usage`). מעל 50,000 כתיבות ביום נעצרות כתיבות לא חיוניות (יומן התראות, מבצעים, ניקוי) ונשלחת התראה אחת "קלף חם – מתקרבים למכסת D1". בשגרה: כ-70 כתיבות ביום.
 
 | מתי (שעון ישראל) | מה |
 |---|---|
@@ -95,7 +106,7 @@ pais.co.il ──► Worker (Cron) ──► D1 ──► API ──► ווב (
 ```bash
 export PATH="$HOME/work/_tools/node24/bin:$PATH"
 npm install
-npm test                 # 42 בדיקות: EV, זכייה, parsers מול fixtures אמיתיים, הוגנות על נתונים מלאכותיים, תקציב, זמנים
+npm test                 # 49 בדיקות: EV, זכייה, parsers מול fixtures אמיתיים, הוגנות על נתונים מלאכותיים, תקציב, זמנים
 npm run typecheck
 npm run dev              # ממשק מקומי מול השרת החי
 ```
@@ -105,14 +116,14 @@ npm run dev              # ממשק מקומי מול השרת החי
 ```bash
 npm run deploy:worker    # migrations + Worker + Cron
 npm run deploy:web       # build + Cloudflare Pages
-npx tsx scripts/backfill.mjs   # טוען מחדש את כל הארכיון מהמחשב המקומי (pais.co.il חוסם חלק משרתי הענן)
+npm run archive:build    # בונה מחדש את הארכיון הסטטי מקובץ ה-CSV הרשמי
 ```
 
 הפעלה ידנית של משימה (עם הקוד האישי):
 
 ```bash
 curl -X POST -H "x-kh-code: $(cat ~/work/keystores/kelef-ham/personal-code.txt)" \
-  "https://kelef-ham.israelb014.workers.dev/api/admin/run?job=draws"   # draws | morning | summary | promos | fairness | rules (&force=1)
+  "https://kelef-ham.israelb014.workers.dev/api/admin/run?job=draws"   # draws | morning | summary | promos | fairness | rules | prune (&force=1)
 ```
 
 ### גרסה חדשה

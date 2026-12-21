@@ -1,0 +1,441 @@
+{
+ "v": 1,
+ "generatedAt": "2026-12-21T06:47:16.418Z",
+ "total": 51117,
+ "firstDate": "1994-03-09",
+ "lastDate": "2026-12-20",
+ "lastNo": 54116,
+ "tail": [
+  {
+   "no": 54116,
+   "date": "2026-12-20",
+   "time": "21:00",
+   "cards": [
+    1,
+    6,
+    4,
+    7
+   ]
+  },
+  {
+   "no": 54115,
+   "date": "2026-12-20",
+   "time": "19:00",
+   "cards": [
+    1,
+    5,
+    5,
+    5
+   ]
+  },
+  {
+   "no": 54114,
+   "date": "2026-12-20",
+   "time": "17:00",
+   "cards": [
+    0,
+    3,
+    4,
+    1
+   ]
+  },
+  {
+   "no": 54113,
+   "date": "2026-12-20",
+   "time": "15:00",
+   "cards": [
+    3,
+    2,
+    3,
+    5
+   ]
+  },
+  {
+   "no": 54112,
+   "date": "2026-12-20",
+   "time": "13:00",
+   "cards": [
+    1,
+    4,
+    3,
+    5
+   ]
+  },
+  {
+   "no": 54111,
+   "date": "2026-12-20",
+   "time": "11:00",
+   "cards": [
+    7,
+    6,
+    0,
+    0
+   ]
+  },
+  {
+   "no": 54110,
+   "date": "2026-12-20",
+   "time": "09:00",
+   "cards": [
+    4,
+    1,
+    6,
+    7
+   ]
+  },
+  {
+   "no": 54109,
+   "date": "2026-12-19",
+   "time": "23:30",
+   "cards": [
+    4,
+    5,
+    0,
+    2
+   ]
+  },
+  {
+   "no": 54108,
+   "date": "2026-12-19",
+   "time": "21:30",
+   "cards": [
+    0,
+    0,
+    6,
+    0
+   ]
+  },
+  {
+   "no": 54107,
+   "date": "2026-12-18",
+   "time": "14:00",
+   "cards": [
+    7,
+    0,
+    1,
+    6
+   ]
+  },
+  {
+   "no": 54106,
+   "date": "2026-12-18",
+   "time": "12:00",
+   "cards": [
+    2,
+    0,
+    6,
+    1
+   ]
+  },
+  {
+   "no": 54105,
+   "date": "2026-12-18",
+   "time": "10:00",
+   "cards": [
+    3,
+    0,
+    0,
+    1
+   ]
+  }
+ ],
+ "years": [
+  {
+   "year": 1994,
+   "file": "1994.json",
+   "n": 248,
+   "firstNo": 1,
+   "lastNo": 248,
+   "firstDate": "1994-03-09",
+   "lastDate": "1994-12-30"
+  },
+  {
+   "year": 1995,
+   "file": "1995.json",
+   "n": 306,
+   "firstNo": 1,
+   "lastNo": 306,
+   "firstDate": "1995-01-01",
+   "lastDate": "1995-12-31"
+  },
+  {
+   "year": 1996,
+   "file": "1996.json",
+   "n": 309,
+   "firstNo": 1,
+   "lastNo": 309,
+   "firstDate": "1996-01-01",
+   "lastDate": "1996-12-31"
+  },
+  {
+   "year": 1997,
+   "file": "1997.json",
+   "n": 468,
+   "firstNo": 1,
+   "lastNo": 468,
+   "firstDate": "1997-01-01",
+   "lastDate": "1997-12-31"
+  },
+  {
+   "year": 1998,
+   "file": "1998.json",
+   "n": 670,
+   "firstNo": 1,
+   "lastNo": 5000,
+   "firstDate": "1998-01-01",
+   "lastDate": "1998-12-31"
+  },
+  {
+   "year": 1999,
+   "file": "1999.json",
+   "n": 895,
+   "firstNo": 5001,
+   "lastNo": 5895,
+   "firstDate": "1999-01-01",
+   "lastDate": "1999-12-31"
+  },
+  {
+   "year": 2000,
+   "file": "2000.json",
+   "n": 924,
+   "firstNo": 5896,
+   "lastNo": 6819,
+   "firstDate": "2000-01-02",
+   "lastDate": "2000-12-31"
+  },
+  {
+   "year": 2001,
+   "file": "2001.json",
+   "n": 1150,
+   "firstNo": 6820,
+   "lastNo": 7969,
+   "firstDate": "2001-01-01",
+   "lastDate": "2001-12-31"
+  },
+  {
+   "year": 2002,
+   "file": "2002.json",
+   "n": 1213,
+   "firstNo": 7970,
+   "lastNo": 9182,
+   "firstDate": "2002-01-01",
+   "lastDate": "2002-12-31"
+  },
+  {
+   "year": 2003,
+   "file": "2003.json",
+   "n": 1277,
+   "firstNo": 9183,
+   "lastNo": 10459,
+   "firstDate": "2003-01-01",
+   "lastDate": "2003-12-31"
+  },
+  {
+   "year": 2004,
+   "file": "2004.json",
+   "n": 1558,
+   "firstNo": 10460,
+   "lastNo": 12017,
+   "firstDate": "2004-01-01",
+   "lastDate": "2004-12-31"
+  },
+  {
+   "year": 2005,
+   "file": "2005.json",
+   "n": 1764,
+   "firstNo": 12018,
+   "lastNo": 13781,
+   "firstDate": "2005-01-01",
+   "lastDate": "2005-12-31"
+  },
+  {
+   "year": 2006,
+   "file": "2006.json",
+   "n": 1780,
+   "firstNo": 13782,
+   "lastNo": 15561,
+   "firstDate": "2006-01-01",
+   "lastDate": "2006-12-31"
+  },
+  {
+   "year": 2007,
+   "file": "2007.json",
+   "n": 1755,
+   "firstNo": 15562,
+   "lastNo": 17316,
+   "firstDate": "2007-01-01",
+   "lastDate": "2007-12-31"
+  },
+  {
+   "year": 2008,
+   "file": "2008.json",
+   "n": 1771,
+   "firstNo": 17317,
+   "lastNo": 19087,
+   "firstDate": "2008-01-01",
+   "lastDate": "2008-12-31"
+  },
+  {
+   "year": 2009,
+   "file": "2009.json",
+   "n": 1780,
+   "firstNo": 19088,
+   "lastNo": 20867,
+   "firstDate": "2009-01-01",
+   "lastDate": "2009-12-31"
+  },
+  {
+   "year": 2010,
+   "file": "2010.json",
+   "n": 1935,
+   "firstNo": 20868,
+   "lastNo": 22802,
+   "firstDate": "2010-01-01",
+   "lastDate": "2010-12-31"
+  },
+  {
+   "year": 2011,
+   "file": "2011.json",
+   "n": 2004,
+   "firstNo": 22803,
+   "lastNo": 24806,
+   "firstDate": "2011-01-01",
+   "lastDate": "2011-12-31"
+  },
+  {
+   "year": 2012,
+   "file": "2012.json",
+   "n": 2018,
+   "firstNo": 24807,
+   "lastNo": 26824,
+   "firstDate": "2012-01-01",
+   "lastDate": "2012-12-31"
+  },
+  {
+   "year": 2013,
+   "file": "2013.json",
+   "n": 2011,
+   "firstNo": 26825,
+   "lastNo": 28835,
+   "firstDate": "2013-01-01",
+   "lastDate": "2013-12-31"
+  },
+  {
+   "year": 2014,
+   "file": "2014.json",
+   "n": 2011,
+   "firstNo": 28836,
+   "lastNo": 30846,
+   "firstDate": "2014-01-01",
+   "lastDate": "2014-12-31"
+  },
+  {
+   "year": 2015,
+   "file": "2015.json",
+   "n": 2012,
+   "firstNo": 30847,
+   "lastNo": 32858,
+   "firstDate": "2015-01-01",
+   "lastDate": "2015-12-31"
+  },
+  {
+   "year": 2016,
+   "file": "2016.json",
+   "n": 2010,
+   "firstNo": 32859,
+   "lastNo": 34868,
+   "firstDate": "2016-01-01",
+   "lastDate": "2016-12-31"
+  },
+  {
+   "year": 2017,
+   "file": "2017.json",
+   "n": 2002,
+   "firstNo": 34869,
+   "lastNo": 36870,
+   "firstDate": "2017-01-01",
+   "lastDate": "2017-12-31"
+  },
+  {
+   "year": 2018,
+   "file": "2018.json",
+   "n": 2005,
+   "firstNo": 36871,
+   "lastNo": 38875,
+   "firstDate": "2018-01-01",
+   "lastDate": "2018-12-31"
+  },
+  {
+   "year": 2019,
+   "file": "2019.json",
+   "n": 2005,
+   "firstNo": 38876,
+   "lastNo": 40880,
+   "firstDate": "2019-01-01",
+   "lastDate": "2019-12-31"
+  },
+  {
+   "year": 2020,
+   "file": "2020.json",
+   "n": 1706,
+   "firstNo": 40881,
+   "lastNo": 42586,
+   "firstDate": "2020-01-01",
+   "lastDate": "2020-12-31"
+  },
+  {
+   "year": 2021,
+   "file": "2021.json",
+   "n": 2000,
+   "firstNo": 42587,
+   "lastNo": 44586,
+   "firstDate": "2021-01-01",
+   "lastDate": "2021-12-31"
+  },
+  {
+   "year": 2022,
+   "file": "2022.json",
+   "n": 2000,
+   "firstNo": 44587,
+   "lastNo": 46586,
+   "firstDate": "2022-01-01",
+   "lastDate": "2022-12-31"
+  },
+  {
+   "year": 2023,
+   "file": "2023.json",
+   "n": 1673,
+   "firstNo": 46587,
+   "lastNo": 48259,
+   "firstDate": "2023-01-01",
+   "lastDate": "2023-12-31"
+  },
+  {
+   "year": 2024,
+   "file": "2024.json",
+   "n": 2001,
+   "firstNo": 48260,
+   "lastNo": 50260,
+   "firstDate": "2024-01-01",
+   "lastDate": "2024-12-31"
+  },
+  {
+   "year": 2025,
+   "file": "2025.json",
+   "n": 1942,
+   "firstNo": 50261,
+   "lastNo": 52202,
+   "firstDate": "2025-01-01",
+   "lastDate": "2025-12-31"
+  },
+  {
+   "year": 2026,
+   "file": "2026.json",
+   "n": 1914,
+   "firstNo": 52203,
+   "lastNo": 54116,
+   "firstDate": "2026-01-01",
+   "lastDate": "2026-12-20"
+  }
+ ]
+}
