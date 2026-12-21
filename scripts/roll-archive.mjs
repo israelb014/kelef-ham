@@ -1,7 +1,9 @@
-// Monthly roll (GitHub Actions): moves draws of finished months from D1 (via the Worker's public API) into the static archive.
+// Monthly roll (GitHub Actions): moves Chance and Lotto draws of finished months from D1 (via the Worker's public API)
+// into the static archive (archive/ and archive/lotto/).
 //   node --import tsx scripts/roll-archive.mjs [--until YYYY-MM-DD]   (default: before the 1st of the current Israel month)
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { rollInto } from '../src/shared/archive';
+import { rollLottoInto } from '../src/shared/lotto-archive';
 import { ilParts } from '../src/shared/time';
 
 const API = process.env.KH_API ?? 'https://kelef-ham.israelb014.workers.dev';
@@ -15,8 +17,24 @@ if (!r.ok) throw new Error(`recent: HTTP ${r.status}`);
 const { draws } = await r.json();
 const done = draws.filter((d) => d.date < until);
 const out = rollInto(manifest, files, done);
-if (!out.added) { console.log(`nothing to roll before ${until}`); process.exit(0); }
-for (const f of out.changed) writeFileSync(`${DIR}/${f.year}.json`, JSON.stringify(f));
-writeFileSync(`${DIR}/manifest.json`, JSON.stringify(out.manifest, null, 1));
-if (process.env.GITHUB_OUTPUT) writeFileSync(process.env.GITHUB_OUTPUT, `added=${out.added}\nlast=${out.manifest.lastDate}\n`, { flag: 'a' });
-console.log(`rolled ${out.added} draws; archive now ${out.manifest.total} draws up to ${out.manifest.lastDate} (no ${out.manifest.lastNo})`);
+if (out.added) {
+  for (const f of out.changed) writeFileSync(`${DIR}/${f.year}.json`, JSON.stringify(f));
+  writeFileSync(`${DIR}/manifest.json`, JSON.stringify(out.manifest, null, 1));
+}
+console.log(out.added ? `chance: rolled ${out.added} draws; archive now ${out.manifest.total} draws up to ${out.manifest.lastDate} (no ${out.manifest.lastNo})` : `chance: nothing to roll before ${until}`);
+
+// Lotto: same rule (finished months only), archive/lotto/
+const LDIR = `${DIR}/lotto`;
+const lm = JSON.parse(readFileSync(`${LDIR}/manifest.json`, 'utf8'));
+const lfiles = new Map(lm.years.map((y) => [y.year, JSON.parse(readFileSync(`${LDIR}/${y.file}`, 'utf8'))]));
+const lr = await fetch(`${API}/api/lotto/recent`);
+if (!lr.ok) throw new Error(`lotto recent: HTTP ${lr.status}`);
+const lout = rollLottoInto(lfiles, (await lr.json()).draws.filter((d) => d.date < until), lm.lastNo);
+if (lout.added) {
+  for (const f of lout.changed) writeFileSync(`${LDIR}/${f.year}.json`, JSON.stringify(f));
+  writeFileSync(`${LDIR}/manifest.json`, JSON.stringify(lout.manifest, null, 1));
+}
+console.log(lout.added ? `lotto: rolled ${lout.added} draws; archive now ${lout.manifest.total} draws up to ${lout.manifest.lastDate}` : `lotto: nothing to roll before ${until}`);
+const added = out.added + lout.added;
+const last = [out.added ? out.manifest.lastDate : '', lout.added ? lout.manifest.lastDate : ''].filter(Boolean).sort().at(-1) ?? '';
+if (process.env.GITHUB_OUTPUT) writeFileSync(process.env.GITHUB_OUTPUT, `added=${added}\nlast=${last}\n`, { flag: 'a' });

@@ -1,7 +1,7 @@
 // Runs the real Worker (every cron of a Lotto draw day and the morning after) against real SQLite and
 // real pages saved as fixtures, and counts the D1 rows the Lotto part writes. Limit: fewer than 20 a day.
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { sqliteD1, type WriteLog } from './helpers/sqlite-d1';
 import worker, { type Env } from '../src/worker/index';
 
@@ -110,6 +110,7 @@ describe('a Lotto draw day on the real Worker', () => {
     if (win) expect(win.message).toMatch(/נטו אחרי מס/);
 
     const tue = lottoRows(tuesday), wed = lottoRows(wednesday);
+    mkdirSync('.tmp', { recursive: true });
     writeFileSync(".tmp/day-writes.txt", `D1 rows written – Tuesday: total ${total(tuesday)}, Lotto ${tue} · Wednesday: total ${total(wednesday)}, Lotto ${wed}\n${pushes.map((p) => p.title).join("\n")}\n`);
     expect(tue).toBeLessThan(20);
     expect(wed).toBeLessThan(20);
