@@ -12,8 +12,8 @@
   // The historical archive is NOT in D1: it is static JSON on GitHub Pages (archive/ in the repo), rolled monthly by .github/workflows/roll-archive.yml
   //  :30 every hour → morning push 09:30, daily summary 21:30
   "triggers": { "crons": ["10 * * * *", "30 * * * *"] },
+  // NTFY_TOPIC is a Worker secret (wrangler secret put NTFY_TOPIC), never a var: the topic name is the only thing protecting the push channel.
   "vars": {
-    "NTFY_TOPIC": "ib-claude-x7k3m9",
     "PUBLIC_URL": "https://kelef-ham.israelb014.workers.dev",
     "WEB_URL": "https://kelef-ham.pages.dev",
     "ARCHIVE_URL": "https://israelb014.github.io/kelef-ham/archive/"

@@ -132,6 +132,7 @@ pais.co.il ──► Worker (Cron) ──► D1 (הגרלות אחרונות, ט
 ### אבטחה
 
 - קוד אישי בן 8 תווים, שמור כ-secret בשרת (`PERSONAL_CODE`). עותק מקומי: `~/work/keystores/kelef-ham/personal-code.txt`.
+- שם ערוץ ההתראות של ntfy שמור כ-secret בשרת (`NTFY_TOPIC`, דרך `wrangler secret put NTFY_TOPIC`), ולא נמצא במאגר. עותק מקומי: `~/keys/ntfy/`.
 - הגרלות וסטטיסטיקה פתוחות לכולם. טפסים, כסף והגדרות רק עם הקוד, שנבדק בשרת. אחרי 10 ניסיונות שגויים בשעה – חסימה לשעה.
 - הריפו ציבורי. אין בו סודות: הקוד, מפתח החתימה של Android והנתונים האישיים נמצאים רק בשרת, ב-GitHub Secrets או ב-`~/work/keystores/kelef-ham`.
 
